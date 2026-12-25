@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+research/ref/*.pdf
+research/specs/
+playwright-report/
+test-results/
+*.log
