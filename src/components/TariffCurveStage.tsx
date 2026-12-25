@@ -81,6 +81,9 @@ export function TariffCurveStage({
   });
 
   const [containerWidth, setContainerWidth] = useState<number>(1440);
+  const [viewportHeight, setViewportHeight] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 900,
+  );
   const [titleBounds, setTitleBounds] = useState<{ bottom: number; right: number }>({
     bottom: 0,
     right: 0,
@@ -100,6 +103,9 @@ export function TariffCurveStage({
       if (next > 0) {
         setContainerWidth(next);
       }
+      if (typeof window !== 'undefined' && window.innerHeight > 0) {
+        setViewportHeight(window.innerHeight);
+      }
       const headEl = node.parentElement?.querySelector('.hero-editorial-head');
       if (headEl && next >= 1080) {
         const headRect = headEl.getBoundingClientRect();
@@ -111,15 +117,18 @@ export function TariffCurveStage({
             : { bottom: relBottom, right: relRight },
         );
       } else {
-        setTitleBounds((prev) => (prev.bottom === 0 && prev.right === 0 ? prev : { bottom: 0, right: 0 }));
+        setTitleBounds((prev) =>
+          prev.bottom === 0 && prev.right === 0 ? prev : { bottom: 0, right: 0 },
+        );
       }
     };
     updateLayoutMetrics();
+    window.addEventListener('resize', updateLayoutMetrics);
     if (typeof document !== 'undefined' && 'fonts' in document) {
       document.fonts.ready.then(() => updateLayoutMetrics()).catch(() => undefined);
     }
     if (typeof ResizeObserver === 'undefined') {
-      return;
+      return () => window.removeEventListener('resize', updateLayoutMetrics);
     }
     const observer = new ResizeObserver(() => updateLayoutMetrics());
     observer.observe(node);
@@ -127,7 +136,10 @@ export function TariffCurveStage({
     if (headEl) {
       observer.observe(headEl);
     }
-    return () => observer.disconnect();
+    return () => {
+      window.removeEventListener('resize', updateLayoutMetrics);
+      observer.disconnect();
+    };
   }, []);
 
   const isCompact = containerWidth < 680;
@@ -144,23 +156,21 @@ export function TariffCurveStage({
 
   const svgWidth = Math.max(320, containerWidth);
   const svgHeight = isCompact
-    ? 284
-    : containerWidth >= 1560
-      ? 584
-      : isWideDesktop
-        ? 544
-        : 420;
+    ? 296
+    : isWideDesktop
+      ? Math.max(500, Math.min(760, Math.round(viewportHeight * 0.6)))
+      : 420;
 
   const basePad = isCompact
     ? { left: 54, right: 24, top: 44, bottom: 42 }
     : isWideDesktop
       ? {
-          left: 74,
-          right: 184,
-          top: containerWidth >= 1560 ? 128 : 114,
+          left: 82,
+          right: 202,
+          top: containerWidth >= 1560 ? 116 : 108,
           bottom: 46,
         }
-      : { left: 72, right: 176, top: 44, bottom: 46 };
+      : { left: 76, right: 184, top: 44, bottom: 46 };
 
   const plotLeft = basePad.left;
   const plotW = Math.max(120, svgWidth - basePad.left - basePad.right);
@@ -238,10 +248,14 @@ export function TariffCurveStage({
   const selectedCode = selectedResult.province.code;
   const selectedSeries =
     curveData.series.find((item) => item.province.code === selectedCode) ?? curveData.series[0];
-  const selectedPathD = useMemo(
-    () => buildPath(selectedSeries),
-    [selectedSeries, svgWidth, svgHeight, plotTop, curveData.xMax, curveData.yMin, curveData.yMax],
-  );
+  const pathByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of curveData.series) {
+      map.set(item.province.code, buildPath(item));
+    }
+    return map;
+  }, [curveData, svgWidth, svgHeight, plotTop]);
+  const selectedPathD = pathByCode.get(selectedSeries.province.code) ?? '';
 
   const { upperRibbonD, lowerRibbonD, upperEdgeD, lowerEdgeD } = useMemo(() => {
     const upFwd = envelope.map(
@@ -336,9 +350,9 @@ export function TariffCurveStage({
   const knobR = isCompact ? 12.5 : 17;
   const dialOuterR = isCompact ? 18.5 : 28;
   const dialTickInnerR = isCompact ? 16 : 24.5;
-  const haloR = isCompact ? 22 : 35;
-  const yTickOffsetX = isCompact ? 22 : 32;
-  const calloutOffsetX = 36;
+  const haloR = isCompact ? 22 : 34;
+  const yTickOffsetX = isCompact ? 22 : 42;
+  const calloutOffsetX = 46;
   const pillText = `${formatKwh(monthlyKwh)} 度/月`;
   const pillW = Math.max(96, pillText.length * 8.6 + 34);
   const pillH = isCompact ? 24 : 26;
@@ -566,8 +580,9 @@ export function TariffCurveStage({
 
   const warmGradId = `env-warm-${uid}`;
   const coolGradId = `env-cool-${uid}`;
-  const warmGrainId = `stipple-warm-${uid}`;
-  const coolGrainId = `stipple-cool-${uid}`;
+  const warmStippleId = `stipple-warm-${uid}`;
+  const coolStippleId = `stipple-cool-${uid}`;
+  const revealClipId = `curve-reveal-${uid}`;
   const haloGradId = `caliper-halo-${uid}`;
   const knobShadowId = `caliper-shadow-${uid}`;
   const pillShadowId = `pill-shadow-${uid}`;
@@ -617,72 +632,52 @@ export function TariffCurveStage({
           }}
         >
           <defs>
-            <linearGradient id={warmGradId} x1="0" x2="0.15" y1="0" y2="1">
-              <stop offset="0%" stopColor="#D95D39" stopOpacity="0.38" />
-              <stop offset="52%" stopColor="#E6835C" stopOpacity="0.24" />
-              <stop offset="100%" stopColor="#F2B38F" stopOpacity="0.10" />
+            <linearGradient id={warmGradId} x1="0" x2="0.08" y1="0" y2="1">
+              <stop offset="0%" stopColor="#F59E42" stopOpacity="0.52" />
+              <stop offset="48%" stopColor="#E86343" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#F2A088" stopOpacity="0.12" />
             </linearGradient>
 
-            <linearGradient id={coolGradId} x1="0" x2="0.1" y1="0" y2="1">
-              <stop offset="0%" stopColor="#6D8CB8" stopOpacity="0.08" />
-              <stop offset="52%" stopColor="#4F6D9A" stopOpacity="0.17" />
-              <stop offset="100%" stopColor="#3B5784" stopOpacity="0.24" />
+            <linearGradient id={coolGradId} x1="0" x2="0.06" y1="0" y2="1">
+              <stop offset="0%" stopColor="#5C73CC" stopOpacity="0.16" />
+              <stop offset="50%" stopColor="#4B63BF" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#3D52A8" stopOpacity="0.48" />
             </linearGradient>
 
-            <filter
-              id={warmGrainId}
-              x="0%"
-              y="0%"
-              width="100%"
-              height="100%"
-              colorInterpolationFilters="sRGB"
+            <pattern
+              id={warmStippleId}
+              width="12"
+              height="12"
+              patternUnits="userSpaceOnUse"
             >
-              <feTurbulence
-                type="fractalNoise"
-                baseFrequency="0.72"
-                numOctaves="3"
-                seed="11"
-                stitchTiles="stitch"
-                result="noise"
-              />
-              <feColorMatrix
-                type="matrix"
-                in="noise"
-                values="0 0 0 0 0.78  0 0 0 0 0.28  0 0 0 0 0.16  0 0 0 0.25 -0.06"
-                result="tinted"
-              />
-              <feComposite in="tinted" in2="SourceAlpha" operator="in" />
-            </filter>
+              <circle cx="3" cy="3.5" r="0.85" fill="#D84D30" fillOpacity="0.17" />
+              <circle cx="9" cy="8.5" r="0.7" fill="#F59E42" fillOpacity="0.22" />
+            </pattern>
 
-            <filter
-              id={coolGrainId}
-              x="0%"
-              y="0%"
-              width="100%"
-              height="100%"
-              colorInterpolationFilters="sRGB"
+            <pattern
+              id={coolStippleId}
+              width="12"
+              height="12"
+              patternUnits="userSpaceOnUse"
             >
-              <feTurbulence
-                type="fractalNoise"
-                baseFrequency="0.72"
-                numOctaves="3"
-                seed="29"
-                stitchTiles="stitch"
-                result="noise"
+              <circle cx="3.5" cy="3" r="0.8" fill="#3D52A8" fillOpacity="0.16" />
+              <circle cx="9.5" cy="9" r="0.7" fill="#5C73CC" fillOpacity="0.17" />
+            </pattern>
+
+            <clipPath id={revealClipId}>
+              <rect
+                x={plotLeft - 6}
+                y={0}
+                width={plotW + 14}
+                height={svgHeight}
+                className="curve-reveal-rect"
               />
-              <feColorMatrix
-                type="matrix"
-                in="noise"
-                values="0 0 0 0 0.22  0 0 0 0 0.36  0 0 0 0 0.56  0 0 0 0.23 -0.06"
-                result="tinted"
-              />
-              <feComposite in="tinted" in2="SourceAlpha" operator="in" />
-            </filter>
+            </clipPath>
 
             <radialGradient id={haloGradId} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#FDFBF7" stopOpacity="0.88" />
-              <stop offset="55%" stopColor="#E4E9EF" stopOpacity="0.42" />
-              <stop offset="100%" stopColor="#4F6D9A" stopOpacity="0" />
+              <stop offset="0%" stopColor="#FDFBF7" stopOpacity="0.92" />
+              <stop offset="52%" stopColor="#F59E42" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#E86343" stopOpacity="0" />
             </radialGradient>
 
             <filter id={knobShadowId} x="-50%" y="-50%" width="200%" height="200%">
@@ -781,26 +776,107 @@ export function TariffCurveStage({
             )}
           </g>
 
-          <g pointerEvents="none">
+          <g className="curve-envelopes-layer" pointerEvents="none" clipPath={`url(#${revealClipId})`}>
             <path d={upperRibbonD} fill={`url(#${warmGradId})`} />
-            <path d={upperRibbonD} fill="#D95D39" filter={`url(#${warmGrainId})`} />
+            <path d={upperRibbonD} fill={`url(#${warmStippleId})`} />
 
             <path d={lowerRibbonD} fill={`url(#${coolGradId})`} />
-            <path d={lowerRibbonD} fill="#4F6D9A" filter={`url(#${coolGrainId})`} />
+            <path d={lowerRibbonD} fill={`url(#${coolStippleId})`} />
 
             <path
               d={upperEdgeD}
               fill="none"
-              stroke="#D95D39"
-              strokeOpacity="0.34"
-              strokeWidth="1"
+              stroke="#E86343"
+              strokeOpacity="0.52"
+              strokeWidth="1.2"
             />
             <path
               d={lowerEdgeD}
               fill="none"
-              stroke="#4F6D9A"
-              strokeOpacity="0.28"
-              strokeWidth="1"
+              stroke="#4B63BF"
+              strokeOpacity="0.46"
+              strokeWidth="1.15"
+            />
+          </g>
+
+          <g clipPath={`url(#${revealClipId})`} pointerEvents="none">
+            {curveData.series.map((item) => {
+              if (item.province.code === selectedCode) {
+                return null;
+              }
+              const avgAtCurrent = currentPriceByCode.get(item.province.code) ?? item.endAvgPrice;
+              const diff = avgAtCurrent - selectedCurrentAvg;
+              const isAbove = diff > 1e-9;
+              const isTibet = item.province.code === 'XZ';
+              const isXinjiang = item.province.code === 'XJ';
+              const isSpecial = isTibet || isXinjiang;
+              const isHovered = hoverInfo?.code === item.province.code;
+              const stroke = isSpecial
+                ? '#1B8E82'
+                : isAbove
+                  ? diff > 0.06
+                    ? '#D84D30'
+                    : '#E06B47'
+                  : diff < -0.06
+                    ? '#4D64B8'
+                    : '#5F74C4';
+              const strokeOpacity = isHovered
+                ? 0.98
+                : isTibet
+                  ? mode === 'summer_jul'
+                    ? 0.92
+                    : 0.78
+                  : isXinjiang
+                    ? 0.78
+                    : isAbove
+                      ? diff > 0.08
+                        ? 0.7
+                        : 0.56
+                      : diff < -0.08
+                        ? 0.58
+                        : 0.46;
+              const strokeWidth = isHovered
+                ? 2.3
+                : isTibet && mode === 'summer_jul'
+                  ? 2.0
+                  : isSpecial
+                    ? 1.5
+                    : isAbove
+                      ? 1.25
+                      : 1.15;
+              const d = pathByCode.get(item.province.code) ?? '';
+
+              return (
+                <path
+                  key={item.province.code}
+                  d={d}
+                  fill="none"
+                  stroke={stroke}
+                  strokeOpacity={strokeOpacity}
+                  strokeWidth={strokeWidth}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              );
+            })}
+
+            <path
+              d={selectedPathD}
+              fill="none"
+              stroke="#F7F5F0"
+              strokeOpacity="0.78"
+              strokeWidth={isCompact ? 4.6 : 5.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d={selectedPathD}
+              fill="none"
+              stroke="#181714"
+              strokeWidth={isCompact ? 2.6 : 3.0}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              data-testid="selected-province-curve"
             />
           </g>
 
@@ -809,86 +885,21 @@ export function TariffCurveStage({
               if (item.province.code === selectedCode) {
                 return null;
               }
-              const avgAtCurrent = currentPriceByCode.get(item.province.code) ?? item.endAvgPrice;
-              const isAbove = avgAtCurrent > selectedCurrentAvg + 1e-9;
-              const isTibet = item.province.code === 'XZ';
-              const isXinjiang = item.province.code === 'XJ';
-              const isSpecial = isTibet || isXinjiang;
-              const isHovered = hoverInfo?.code === item.province.code;
-              const stroke = isSpecial
-                ? '#1E8A7E'
-                : isAbove
-                  ? '#D95D39'
-                  : '#4F6D9A';
-              const strokeOpacity = isHovered
-                ? 0.96
-                : isTibet
-                  ? mode === 'summer_jul'
-                    ? 0.88
-                    : 0.72
-                  : isXinjiang
-                    ? 0.72
-                    : isAbove
-                      ? 0.56
-                      : 0.44;
-              const strokeWidth = isHovered
-                ? 2.2
-                : isTibet && mode === 'summer_jul'
-                  ? 1.9
-                  : isSpecial
-                    ? 1.4
-                    : isAbove
-                      ? 1.2
-                      : 1.08;
-              const d = buildPath(item);
-
               return (
-                <g key={item.province.code}>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={stroke}
-                    strokeOpacity={strokeOpacity}
-                    strokeWidth={strokeWidth}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    pointerEvents="none"
-                  />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth={isCompact ? 8 : 10}
-                    data-curve-code={item.province.code}
-                    className="curve-hit-path"
-                    onMouseMove={(event) => handleCurveHover(item, event)}
-                    onMouseLeave={() => setHoverInfo(null)}
-                  />
-                </g>
+                <path
+                  key={item.province.code}
+                  d={pathByCode.get(item.province.code) ?? ''}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={isCompact ? 8 : 10}
+                  data-curve-code={item.province.code}
+                  className="curve-hit-path"
+                  onMouseMove={(event) => handleCurveHover(item, event)}
+                  onMouseLeave={() => setHoverInfo(null)}
+                />
               );
             })}
           </g>
-
-          <path
-            d={selectedPathD}
-            fill="none"
-            stroke="#F7F5F0"
-            strokeOpacity="0.72"
-            strokeWidth={isCompact ? 4.4 : 5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
-          <path
-            d={selectedPathD}
-            fill="none"
-            stroke="#181714"
-            strokeWidth={isCompact ? 2.5 : 2.85}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-            data-testid="selected-province-curve"
-          />
 
           {callouts.length > 0 && (
             <g pointerEvents="none">
@@ -954,51 +965,63 @@ export function TariffCurveStage({
 
             <g
               transform={`translate(${caliperX}, ${caliperY})`}
-              className={`caliper-dial-node${isDragging || isNearCaliper ? ' caliper-dial-node-active' : ''}`}
+              className={`caliper-dial-node${isDragging ? ' caliper-dial-node-dragging' : ''}${isDragging || isNearCaliper ? ' caliper-dial-node-active' : ''}`}
             >
               <circle
                 cx="0"
                 cy="0"
                 r={haloR}
                 fill={`url(#${haloGradId})`}
+                className="caliper-breathe-halo"
               />
               <circle
                 cx="0"
                 cy="0"
-                r={dialOuterR}
+                r={dialOuterR + 2}
                 fill="none"
-                stroke="#181714"
-                strokeOpacity="0.24"
-                strokeWidth="0.95"
+                stroke="#E86343"
+                strokeWidth="1.25"
+                className="caliper-breathe-ring"
               />
-              {DIAL_ANGLES.map((deg) => {
-                const rad = (deg * Math.PI) / 180;
-                const x1 = Math.cos(rad) * dialTickInnerR;
-                const y1 = Math.sin(rad) * dialTickInnerR;
-                const x2 = Math.cos(rad) * dialOuterR;
-                const y2 = Math.sin(rad) * dialOuterR;
-                const isCardinal = deg % 90 === 0;
-                return (
-                  <line
-                    key={deg}
-                    x1={x1.toFixed(1)}
-                    y1={y1.toFixed(1)}
-                    x2={x2.toFixed(1)}
-                    y2={y2.toFixed(1)}
-                    stroke="#181714"
-                    strokeOpacity={isCardinal ? '0.46' : '0.24'}
-                    strokeWidth={isCardinal ? '1.15' : '0.85'}
-                  />
-                );
-              })}
+              <g className="caliper-dial-orbit">
+                <circle
+                  cx="0"
+                  cy="0"
+                  r={dialOuterR}
+                  fill="none"
+                  stroke="#181714"
+                  strokeOpacity={isDragging ? '0.42' : '0.26'}
+                  strokeWidth={isDragging ? '1.2' : '0.95'}
+                />
+                {DIAL_ANGLES.map((deg) => {
+                  const rad = (deg * Math.PI) / 180;
+                  const x1 = Math.cos(rad) * dialTickInnerR;
+                  const y1 = Math.sin(rad) * dialTickInnerR;
+                  const x2 = Math.cos(rad) * dialOuterR;
+                  const y2 = Math.sin(rad) * dialOuterR;
+                  const isCardinal = deg % 90 === 0;
+                  return (
+                    <line
+                      key={deg}
+                      x1={x1.toFixed(1)}
+                      y1={y1.toFixed(1)}
+                      x2={x2.toFixed(1)}
+                      y2={y2.toFixed(1)}
+                      stroke={isDragging && isCardinal ? '#C84B31' : '#181714'}
+                      strokeOpacity={isCardinal ? '0.52' : '0.26'}
+                      strokeWidth={isCardinal ? '1.2' : '0.85'}
+                    />
+                  );
+                })}
+              </g>
 
               <circle
                 cx="0"
                 cy="0"
                 r={knobR}
                 fill="#FFFFFF"
-                stroke="#181714"
-                strokeWidth="2.1"
+                stroke={isDragging ? '#C84B31' : '#181714'}
+                strokeWidth={isDragging ? '2.4' : '2.1'}
                 filter={`url(#${knobShadowId})`}
               />
               <circle
@@ -1006,23 +1029,23 @@ export function TariffCurveStage({
                 cy="0"
                 r={knobR - 3.5}
                 fill="none"
-                stroke="#E4DFD4"
-                strokeWidth="0.8"
+                stroke={isDragging ? '#F2A088' : '#E4DFD4'}
+                strokeWidth="0.9"
               />
               <circle
                 cx="0"
                 cy={-knobR}
-                r="2.4"
+                r="2.5"
                 fill="#C84B31"
               />
               <text
                 x="0"
                 y="4"
                 textAnchor="middle"
-                fill="#181714"
+                fill={isDragging ? '#C84B31' : '#181714'}
                 fontSize={isCompact ? '10.5' : '12'}
                 fontWeight="600"
-                className="curve-axis-text"
+                className="curve-axis-text caliper-arrows-hint"
               >
                 ‹ ›
               </text>

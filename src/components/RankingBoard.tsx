@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   formatKwh,
   formatPrice,
@@ -8,6 +8,7 @@ import {
   getTierColor,
 } from '../lib/format';
 import type { CalculationMode, RankedProvinceResult } from '../lib/tariff-calc';
+import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
 
 type FilterType = 'all' | 'annual' | 'seasonal_monthly' | 'multi_region' | 'flat';
 
@@ -50,11 +51,131 @@ export function RankingBoard({
   onOpenProvinceDetail,
 }: RankingBoardProps) {
   const [filter, setFilter] = useState<FilterType>('all');
+  const headRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const lastOrderKeyRef = useRef<string>('');
+  const lastFilterRef = useRef<FilterType>('all');
+  const prevTopsRef = useRef<Map<string, number>>(new Map());
+  const lastFlipAtRef = useRef<number>(0);
+  const flipCleanupTimerRef = useRef<number | null>(null);
+  const flipRafRef = useRef<number | null>(null);
+  const headRevealed = useScrollReveal(headRef);
 
   const visibleRows = useMemo(
     () => ranked.filter((item) => matchesFilter(item, filter)),
     [ranked, filter],
+  );
+
+  const orderKey = visibleRows.map((item) => item.province.code).join(',');
+
+  if (
+    typeof window !== 'undefined' &&
+    lastOrderKeyRef.current !== '' &&
+    lastFilterRef.current === filter &&
+    lastOrderKeyRef.current !== orderKey
+  ) {
+    const snapshot = new Map<string, number>();
+    for (const [code, el] of Object.entries(rowRefs.current)) {
+      if (el) {
+        snapshot.set(code, el.getBoundingClientRect().top);
+      }
+    }
+    prevTopsRef.current = snapshot;
+  }
+
+  useLayoutEffect(() => {
+    const filterChanged = lastFilterRef.current !== filter;
+    const orderChanged = lastOrderKeyRef.current !== '' && lastOrderKeyRef.current !== orderKey;
+    lastFilterRef.current = filter;
+    lastOrderKeyRef.current = orderKey;
+
+    if (filterChanged || !orderChanged || prefersReducedMotion()) {
+      prevTopsRef.current.clear();
+      return;
+    }
+
+    const now = performance.now();
+    if (now - lastFlipAtRef.current < 85) {
+      prevTopsRef.current.clear();
+      return;
+    }
+
+    const prevTops = prevTopsRef.current;
+    if (prevTops.size === 0) {
+      return;
+    }
+
+    if (flipRafRef.current !== null) {
+      window.cancelAnimationFrame(flipRafRef.current);
+      flipRafRef.current = null;
+    }
+    if (flipCleanupTimerRef.current !== null) {
+      window.clearTimeout(flipCleanupTimerRef.current);
+      flipCleanupTimerRef.current = null;
+    }
+
+    const activeNodes: HTMLButtonElement[] = [];
+    for (const item of visibleRows) {
+      const el = rowRefs.current[item.province.code];
+      if (!el) {
+        continue;
+      }
+      el.style.transition = 'none';
+      el.style.transform = '';
+      activeNodes.push(el);
+    }
+
+    const movedNodes: HTMLButtonElement[] = [];
+    for (const item of visibleRows) {
+      const el = rowRefs.current[item.province.code];
+      const prevTop = prevTops.get(item.province.code);
+      if (!el || prevTop === undefined) {
+        continue;
+      }
+      const nextTop = el.getBoundingClientRect().top;
+      const deltaY = prevTop - nextTop;
+      if (Math.abs(deltaY) >= 1) {
+        el.style.transform = `translateY(${deltaY.toFixed(1)}px)`;
+        movedNodes.push(el);
+      }
+    }
+
+    prevTopsRef.current.clear();
+    if (movedNodes.length === 0) {
+      return;
+    }
+
+    lastFlipAtRef.current = now;
+    void listRef.current?.offsetHeight;
+
+    flipRafRef.current = window.requestAnimationFrame(() => {
+      for (const el of movedNodes) {
+        el.style.transition = 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translateY(0)';
+      }
+      flipRafRef.current = null;
+    });
+
+    flipCleanupTimerRef.current = window.setTimeout(() => {
+      for (const el of activeNodes) {
+        el.style.transition = '';
+        el.style.transform = '';
+      }
+      flipCleanupTimerRef.current = null;
+    }, 460);
+  }, [orderKey, filter, visibleRows]);
+
+  useEffect(
+    () => () => {
+      if (flipRafRef.current !== null) {
+        window.cancelAnimationFrame(flipRafRef.current);
+      }
+      if (flipCleanupTimerRef.current !== null) {
+        window.clearTimeout(flipCleanupTimerRef.current);
+      }
+    },
+    [],
   );
 
   const maxBill = ranked.length > 0 ? Math.max(ranked[0].monthlyBill, 1) : 1;
@@ -80,7 +201,10 @@ export function RankingBoard({
   return (
     <section className="ranking-section" id="ranking" aria-label="31 省完整排榜">
       <div className="editorial-container">
-        <div className="ranking-top-head">
+        <div
+          ref={headRef}
+          className={`ranking-top-head scroll-reveal${headRevealed ? ' scroll-reveal-visible' : ''}`}
+        >
           <div>
             <p className="editorial-kicker">
               31 省完整排榜 · {getModeLabel(mode)} · 点击任意省份查官方来源
@@ -139,7 +263,7 @@ export function RankingBoard({
           </button>
         </div>
 
-        <div className="ranking-gallery-list" data-testid="ranking-list">
+        <div className="ranking-gallery-list" ref={listRef} data-testid="ranking-list">
           {visibleRows.map((item) => {
             const isSelected = item.province.code === selectedProvinceCode;
             const totalWidthPct =

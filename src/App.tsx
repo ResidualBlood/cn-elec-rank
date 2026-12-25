@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorialStatement } from './components/EditorialStatement';
 import { MethodologySection } from './components/MethodologySection';
 import { ProvinceDrawer } from './components/ProvinceDrawer';
@@ -8,6 +8,7 @@ import { ShareCardModal } from './components/ShareCardModal';
 import { TariffCurveStage } from './components/TariffCurveStage';
 import { TARIFF_DATASET } from './lib/data';
 import {
+  clampKwh,
   formatKwh,
   formatPrice,
   formatProvinceWithRegion,
@@ -21,25 +22,91 @@ import {
   type CalculationMode,
   type InsightAction,
 } from './lib/tariff-calc';
+import { prefersReducedMotion } from './lib/useScrollReveal';
 
-const QUICK_PROVINCES = ['BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
+const QUICK_PROVINCES = ['JS', 'BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
 const QUICK_KWH = [150, 240, 300, 400, 600];
+const KWH_TWEEN_DURATION_MS = 360;
 const SEASON_OPTIONS: Array<{ value: CalculationMode; label: string }> = [
   { value: 'annual_avg', label: '全年均摊' },
   { value: 'summer_jul', label: '7月夏季' },
   { value: 'winter_jan', label: '1月冬季' },
 ];
 
+function easeOutCubic(progress: number): number {
+  const inv = 1 - progress;
+  return 1 - inv * inv * inv;
+}
+
 export function App() {
   const provinces = TARIFF_DATASET.provinces;
-  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>('SH');
+  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>('JS');
   const [selectedRegions, setSelectedRegions] = useState<Record<string, string>>({});
   const [monthlyKwh, setMonthlyKwh] = useState<number>(300);
+  const [targetKwh, setTargetKwh] = useState<number>(300);
   const [mode, setMode] = useState<CalculationMode>('annual_avg');
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
+
+  const currentKwhRef = useRef<number>(300);
+  const tweenRafRef = useRef<number | null>(null);
+
+  const cancelKwhTween = useCallback((): void => {
+    if (tweenRafRef.current !== null) {
+      window.cancelAnimationFrame(tweenRafRef.current);
+      tweenRafRef.current = null;
+    }
+  }, []);
+
+  const setKwhImmediate = useCallback(
+    (nextKwh: number): void => {
+      cancelKwhTween();
+      const clamped = clampKwh(nextKwh);
+      currentKwhRef.current = clamped;
+      setTargetKwh(clamped);
+      setMonthlyKwh(clamped);
+    },
+    [cancelKwhTween],
+  );
+
+  const animateKwhTo = useCallback(
+    (nextKwh: number): void => {
+      cancelKwhTween();
+      const destination = clampKwh(nextKwh);
+      setTargetKwh(destination);
+      const start = currentKwhRef.current;
+      if (start === destination || prefersReducedMotion()) {
+        currentKwhRef.current = destination;
+        setMonthlyKwh(destination);
+        return;
+      }
+
+      let startTime: number | null = null;
+      const step = (now: number): void => {
+        if (startTime === null) {
+          startTime = now - 16;
+        }
+        const elapsed = Math.max(0, now - startTime);
+        const progress = Math.min(1, elapsed / KWH_TWEEN_DURATION_MS);
+        const eased = easeOutCubic(progress);
+        const value =
+          progress >= 1 ? destination : Math.round(start + (destination - start) * eased);
+        currentKwhRef.current = value;
+        setMonthlyKwh(value);
+        if (progress < 1) {
+          tweenRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          tweenRafRef.current = null;
+        }
+      };
+      tweenRafRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelKwhTween],
+  );
+
+  useEffect(() => cancelKwhTween, [cancelKwhTween]);
 
   const ranked = useMemo(
     () => rankProvinces(provinces, monthlyKwh, mode, selectedRegions),
@@ -100,7 +167,7 @@ export function App() {
       }));
     }
     if (typeof action.kwh === 'number') {
-      setMonthlyKwh(action.kwh);
+      animateKwhTo(action.kwh);
     }
     if (action.mode) {
       setMode(action.mode);
@@ -161,7 +228,7 @@ export function App() {
               ranked={ranked}
               monthlyKwh={monthlyKwh}
               mode={mode}
-              onChangeKwh={setMonthlyKwh}
+              onChangeKwh={setKwhImmediate}
               onSelectProvince={setSelectedProvinceCode}
             />
           </div>
@@ -300,7 +367,7 @@ export function App() {
                     type="button"
                     className="editorial-pill per-capita-pill tnum"
                     data-testid="per-capita-ref-btn"
-                    onClick={() => setMonthlyKwh(ref3PersonKwh)}
+                    onClick={() => animateKwhTo(ref3PersonKwh)}
                     title={`据《中国电力统计年鉴 2024》表 3-6：2023 年${selectedProvince.province}人均生活用电 ${selectedProvince.yearbookPerCapita2023} 度/年，按 ×3 折合月度约 ${ref3PersonKwh} 度（仅作人均参考，不做家庭排名）`}
                   >
                     带入本省 2023 人均×3 参考 (约 {ref3PersonKwh}°)
@@ -314,8 +381,8 @@ export function App() {
                       key={val}
                       type="button"
                       data-kwh-preset={val}
-                      className={`kwh-preset-pill tnum${monthlyKwh === val ? ' kwh-preset-pill-active' : ''}`}
-                      onClick={() => setMonthlyKwh(val)}
+                      className={`kwh-preset-pill tnum${targetKwh === val ? ' kwh-preset-pill-active' : ''}`}
+                      onClick={() => animateKwhTo(val)}
                     >
                       {val}°
                     </button>
@@ -335,7 +402,7 @@ export function App() {
           monthlyKwh={monthlyKwh}
           mode={mode}
           insights={insights}
-          onChangeKwh={setMonthlyKwh}
+          onChangeKwh={setKwhImmediate}
           onChangeMode={setMode}
           onOpenProvincePicker={() => setPickerOpen(true)}
           onOpenShareCard={() => setShareModalOpen(true)}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   clampKwh,
   formatKwh,
@@ -16,6 +16,7 @@ import type {
   ProvinceTariff,
   RankedProvinceResult,
 } from '../lib/tariff-calc';
+import { useScrollReveal } from '../lib/useScrollReveal';
 import { LiveShareCardPreview } from './LiveShareCardPreview';
 
 interface EditorialStatementProps {
@@ -58,6 +59,8 @@ export function EditorialStatement({
   onApplyInsightAction,
 }: EditorialStatementProps) {
   const [kwhDraft, setKwhDraft] = useState<string>(String(monthlyKwh));
+  const spreadRef = useRef<HTMLDivElement | null>(null);
+  const spreadRevealed = useScrollReveal(spreadRef);
 
   useEffect(() => {
     setKwhDraft((prev) => {
@@ -99,8 +102,11 @@ export function EditorialStatement({
   return (
     <section className="editorial-spread-section" id="statement" aria-label="你的电费账单与分享卡片">
       <div className="editorial-container">
-        <div className="editorial-spread-grid">
-          <div className="editorial-spread-copy">
+        <div
+          ref={spreadRef}
+          className={`editorial-spread-grid scroll-reveal-group${spreadRevealed ? ' scroll-reveal-visible' : ''}`}
+        >
+          <div className="editorial-spread-copy scroll-reveal-item">
             <p className="editorial-kicker">你的电费账单，排在全国第几</p>
 
             <div className="conversational-headline">
@@ -321,7 +327,7 @@ export function EditorialStatement({
             </div>
           </div>
 
-          <div className="editorial-spread-card-col">
+          <div className="editorial-spread-card-col scroll-reveal-item scroll-reveal-delay">
             <LiveShareCardPreview
               provinces={provinces}
               selectedRegions={selectedRegions}

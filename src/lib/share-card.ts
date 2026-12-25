@@ -255,10 +255,14 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.fillStyle = '#FAF8F4';
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-  ctx.fillStyle = '#C84B31';
-  ctx.fillRect(0, 0, Math.round(CARD_WIDTH * 0.65), 8);
-  ctx.fillStyle = '#2A8C82';
-  ctx.fillRect(Math.round(CARD_WIDTH * 0.65), 0, CARD_WIDTH - Math.round(CARD_WIDTH * 0.65), 8);
+  const spectrumGrad = ctx.createLinearGradient(0, 0, CARD_WIDTH, 0);
+  spectrumGrad.addColorStop(0, '#F59E42');
+  spectrumGrad.addColorStop(0.4, '#E86343');
+  spectrumGrad.addColorStop(0.56, '#C84B31');
+  spectrumGrad.addColorStop(0.78, '#5C73CC');
+  spectrumGrad.addColorStop(1, '#3D52A8');
+  ctx.fillStyle = spectrumGrad;
+  ctx.fillRect(0, 0, CARD_WIDTH, 8);
 
   const headerY = 46;
   ctx.beginPath();
@@ -508,13 +512,13 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   }
   ctx.closePath();
   const aboveGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-  aboveGrad.addColorStop(0, 'rgba(217, 93, 57, 0.28)');
-  aboveGrad.addColorStop(0.55, 'rgba(230, 131, 92, 0.17)');
-  aboveGrad.addColorStop(1, 'rgba(242, 179, 143, 0.06)');
+  aboveGrad.addColorStop(0, 'rgba(245, 158, 66, 0.52)');
+  aboveGrad.addColorStop(0.48, 'rgba(232, 99, 67, 0.34)');
+  aboveGrad.addColorStop(1, 'rgba(242, 160, 136, 0.12)');
   ctx.fillStyle = aboveGrad;
   ctx.fill();
   ctx.clip();
-  drawStippleDots('rgba(196, 70, 40, 0.16)', 137);
+  drawStippleDots('rgba(216, 77, 48, 0.16)', 137);
   ctx.restore();
 
   ctx.save();
@@ -534,13 +538,13 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   }
   ctx.closePath();
   const belowGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-  belowGrad.addColorStop(0, 'rgba(109, 140, 184, 0.09)');
-  belowGrad.addColorStop(0.55, 'rgba(79, 109, 154, 0.20)');
-  belowGrad.addColorStop(1, 'rgba(59, 87, 132, 0.28)');
+  belowGrad.addColorStop(0, 'rgba(92, 115, 204, 0.16)');
+  belowGrad.addColorStop(0.5, 'rgba(75, 99, 191, 0.34)');
+  belowGrad.addColorStop(1, 'rgba(61, 82, 168, 0.48)');
   ctx.fillStyle = belowGrad;
   ctx.fill();
   ctx.clip();
-  drawStippleDots('rgba(56, 86, 132, 0.15)', 293);
+  drawStippleDots('rgba(61, 82, 168, 0.15)', 293);
   ctx.restore();
 
   curveData.series.forEach((seriesItem) => {
@@ -563,11 +567,11 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
       }
     });
     ctx.strokeStyle = isSpecial
-      ? 'rgba(30, 138, 126, 0.78)'
+      ? 'rgba(27, 142, 130, 0.84)'
       : isAbove
-        ? 'rgba(217, 93, 57, 0.54)'
-        : 'rgba(79, 109, 154, 0.44)';
-    ctx.lineWidth = isTibet && mode === 'summer_jul' ? 2.3 : isSpecial ? 1.8 : 1.45;
+        ? 'rgba(216, 77, 48, 0.64)'
+        : 'rgba(77, 100, 184, 0.54)';
+    ctx.lineWidth = isTibet && mode === 'summer_jul' ? 2.4 : isSpecial ? 1.85 : 1.5;
     ctx.lineJoin = 'round';
     ctx.stroke();
   });

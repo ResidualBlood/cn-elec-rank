@@ -142,10 +142,7 @@ export function LiveShareCardPreview({
       onClick={onOpenShareCard}
       aria-label={`预览并保存${provCardName}高清分享卡片`}
     >
-      <div className="live-card-top-rule" aria-hidden="true">
-        <span className="live-card-rule-red" />
-        <span className="live-card-rule-jade" />
-      </div>
+      <div className="live-card-top-rule" aria-hidden="true" />
 
       <div className="live-card-header">
         <span className="live-card-brand">中国 31 省电价观察</span>
@@ -165,12 +162,14 @@ export function LiveShareCardPreview({
         <svg className="live-card-svg" viewBox={`0 0 ${w} ${h}`}>
           <defs>
             <linearGradient id={warmGradId} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#D95D39" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#F0AE8A" stopOpacity="0.08" />
+              <stop offset="0%" stopColor="#F59E42" stopOpacity="0.50" />
+              <stop offset="50%" stopColor="#E86343" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#F2A088" stopOpacity="0.10" />
             </linearGradient>
             <linearGradient id={coolGradId} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#6482AD" stopOpacity="0.1" />
-              <stop offset="100%" stopColor="#4F6D9A" stopOpacity="0.26" />
+              <stop offset="0%" stopColor="#5C73CC" stopOpacity="0.15" />
+              <stop offset="52%" stopColor="#4B63BF" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#3D52A8" stopOpacity="0.46" />
             </linearGradient>
           </defs>
 
@@ -195,9 +194,9 @@ export function LiveShareCardPreview({
                   key={item.province.code}
                   d={d}
                   fill="none"
-                  stroke={isSpecial ? '#1E8A7E' : isAbove ? '#D95D39' : '#4F6D9A'}
-                  strokeWidth={isSpecial ? 1.15 : 0.85}
-                  strokeOpacity={isSpecial ? 0.72 : isAbove ? 0.5 : 0.4}
+                  stroke={isSpecial ? '#1B8E82' : isAbove ? '#D84D30' : '#4D64B8'}
+                  strokeWidth={isSpecial ? 1.2 : 0.9}
+                  strokeOpacity={isSpecial ? 0.8 : isAbove ? 0.6 : 0.5}
                   strokeLinejoin="round"
                 />
               );
