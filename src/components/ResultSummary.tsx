@@ -1,6 +1,7 @@
 import {
   formatKwh,
   formatPrice,
+  formatProvinceWithRegion,
   formatYuan,
   getModeLabel,
   getRegionCompactLabel,
@@ -38,9 +39,17 @@ export function ResultSummary({
 }: ResultSummaryProps) {
   const diffFromTop = topProvince.monthlyBill - selected.monthlyBill;
   const diffFromBottom = selected.monthlyBill - bottomProvince.monthlyBill;
+  const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
+  const topLabel = formatProvinceWithRegion(topProvince.province.province, topProvince.region);
+  const bottomLabel = formatProvinceWithRegion(
+    bottomProvince.province.province,
+    bottomProvince.region,
+  );
   const activeBreakdown = selected.breakdown.filter((seg) => seg.kwh > 1e-6);
   const displayBreakdown = activeBreakdown.length > 0 ? activeBreakdown : selected.breakdown;
   const hasMultiRegion = selected.province.regions.length > 1;
+  const reversePillText =
+    mode === 'summer_jul' ? '丰水期倒阶梯 · 用越多单价越低' : '含丰水期倒阶梯';
 
   return (
     <section className="card result-card" aria-label="你的电费结果">
@@ -60,7 +69,9 @@ export function ResultSummary({
             <span className="result-note-pill">按年累计，折算月均</span>
           )}
           {selected.isReverseTierActive && (
-            <span className="result-reverse-pill">丰水期倒阶梯 · 用越多越省</span>
+            <span className="result-reverse-pill" data-testid="reverse-tier-pill">
+              {reversePillText}
+            </span>
           )}
         </div>
 
@@ -91,23 +102,25 @@ export function ResultSummary({
             <span className="bill-value">{formatYuan(selected.monthlyBill)}</span>
             <span className="bill-unit">元</span>
           </div>
-          <div className="bill-diff-row tnum">
-            {selected.province.code === topProvince.province.code ? (
+          <div className="bill-diff-row tnum" data-testid="hero-bill-diff">
+            {isAllTied ? (
+              <span>各省同为 ¥{formatYuan(selected.monthlyBill)}，暂无排名差异</span>
+            ) : selected.province.code === topProvince.province.code ? (
               <span>
-                当前电量下全国最贵 · 比最省省（{bottomProvince.province.province}）每月多{' '}
+                当前电量下全国最贵 · 比最省省（{bottomLabel}）每月多{' '}
                 <strong>¥{formatYuan(diffFromBottom)}</strong>
               </span>
             ) : selected.province.code === bottomProvince.province.code ? (
               <span>
-                当前电量下全国最省 · 比最贵省（{topProvince.province.province}）每月省{' '}
+                当前电量下全国最省 · 比最贵省（{topLabel}）每月省{' '}
                 <strong>¥{formatYuan(diffFromTop)}</strong>
               </span>
             ) : (
               <span>
-                比最贵省（{topProvince.province.province}）省{' '}
+                比最贵省（{topLabel}）省{' '}
                 <strong className="diff-teal">¥{formatYuan(diffFromTop)}</strong>
                 <span className="dot-sep">·</span>
-                比最省省（{bottomProvince.province.province}）贵{' '}
+                比最省省（{bottomLabel}）贵{' '}
                 <strong className="diff-orange">¥{formatYuan(diffFromBottom)}</strong>
               </span>
             )}
@@ -120,12 +133,14 @@ export function ResultSummary({
             第 <strong>{selected.rank}</strong>
             <span className="rank-card-total"> / 31 省</span>
           </div>
-          <div className="rank-card-sub">
-            {selected.rank <= 5
-              ? '位居全国高电价梯队'
-              : selected.rank >= 27
-                ? '位居全国低电价梯队'
-                : '处于全国中游电价区间'}
+          <div className="rank-card-sub" data-testid="hero-rank-sub">
+            {isAllTied
+              ? '各省电费相同，暂无排名差异'
+              : selected.rank <= 5
+                ? '位居全国高电价梯队'
+                : selected.rank >= 27
+                  ? '位居全国低电价梯队'
+                  : '处于全国中游电价区间'}
           </div>
         </div>
 

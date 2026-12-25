@@ -58,6 +58,13 @@ export function getRegionCompactLabel(region: RegionTariff): string {
   return REGION_COMPACT_LABELS[region.id] ?? region.shortName.replace(/[、，,]+$/, '');
 }
 
+export function formatProvinceWithRegion(provinceName: string, region: RegionTariff): string {
+  if (!region.isDefault) {
+    return `${provinceName}（${getRegionCompactLabel(region)}）`;
+  }
+  return provinceName;
+}
+
 export function getModeLabel(mode: CalculationMode): string {
   switch (mode) {
     case 'annual_avg':

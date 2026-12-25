@@ -1,3 +1,5 @@
+import { formatKwh, formatProvinceWithRegion } from './format';
+
 export type BillingCycle = 'annual' | 'monthly' | 'seasonal_monthly' | 'flat';
 
 export type CalculationMode = 'annual_avg' | 'summer_jul' | 'winter_jan';
@@ -540,13 +542,17 @@ export function computeDynamicInsights(
   const candidates: DynamicInsight[] = [];
 
   if (mode === 'summer_jul' && tibet) {
-    const xzNow = calcProvinceBill(tibet, Math.max(monthlyKwh, 100), 'summer_jul');
+    const xzNow = calcProvinceBill(tibet, monthlyKwh, 'summer_jul');
     const xz400 = calcProvinceBill(tibet, 400, 'summer_jul');
+    const detailText =
+      monthlyKwh < 100
+        ? `丰水期（5–10 月）100 度以内按 0.49 元/度计费，超 100 度降价至 0.4165 元、超 200 度低至 0.343 元；当前 ${formatKwh(monthlyKwh)} 度仍处一档（0.49 元/度），超过 100 度后开始降价。`
+        : `丰水期（5–10 月）超 100 度降价至 0.4165 元、超 200 度低至 0.343 元；当前 ${formatKwh(monthlyKwh)} 度折合均价 ${xzNow.avgPrice.toFixed(4)} 元/度。`;
     candidates.push({
       id: 'tibet-reverse-live',
       badge: '丰水期倒阶梯',
       headline: `西藏 7 月越用越便宜：400 度仅 ${xz400.monthlyBill.toFixed(2)} 元`,
-      detail: `丰水期（5–10 月）超 100 度降价至 0.4165 元、超 200 度低至 0.343 元；当前 ${Math.max(monthlyKwh, 100)} 度折合均价 ${xzNow.avgPrice.toFixed(4)} 元/度。`,
+      detail: detailText,
       action:
         monthlyKwh !== 400 || selectedProvinceCode !== 'XZ'
           ? { label: '体验西藏 400 度', kwh: 400, mode: 'summer_jul', provinceCode: 'XZ' }
@@ -564,29 +570,36 @@ export function computeDynamicInsights(
   }
 
   if (monthlyKwh <= 240 && shanghai && hainan && henan) {
-    const rank400 = rankProvinces(provinces, 400, 'annual_avg');
-    const hi400 = rank400.find((r) => r.province.code === 'HI');
-    const ha400 = rank400.find((r) => r.province.code === 'HA');
+    const rank200 = rankProvinces(provinces, 200, 'annual_avg', selectedRegions);
+    const rank400 = rankProvinces(provinces, 400, 'annual_avg', selectedRegions);
+    const sh200 = rank200.find((r) => r.province.code === 'SH');
     const sh400 = rank400.find((r) => r.province.code === 'SH');
-    if (hi400 && ha400 && sh400) {
+    const top400 = rank400[0];
+    const second400 = rank400[1];
+    if (sh200 && sh200.rank === 1 && sh400 && sh400.rank > 1 && top400 && second400) {
+      const top400Name = formatProvinceWithRegion(top400.province.province, top400.region);
+      const second400Name = formatProvinceWithRegion(second400.province.province, second400.region);
       candidates.push({
         id: 'low-kwh-reversal',
         badge: '高电量反超',
-        headline: `200 度上海第一，升到 400 度却跌至第 ${sh400.rank}`,
-        detail: `上海一档宽至 260 度/月；一旦月用 400 度，海南（${hi400.monthlyBill.toFixed(2)} 元）与河南（${ha400.monthlyBill.toFixed(2)} 元）因一档偏窄反超上海（${sh400.monthlyBill.toFixed(2)} 元）。`,
+        headline: `200 度上海第 ${sh200.rank}，升到 400 度却跌至第 ${sh400.rank}`,
+        detail: `上海一档宽至 260 度/月；一旦月用 400 度，${top400Name}（${top400.monthlyBill.toFixed(2)} 元）与${second400Name}（${second400.monthlyBill.toFixed(2)} 元）反超上海（${sh400.monthlyBill.toFixed(2)} 元）。`,
         action: { label: '拖到 400 度看看', kwh: 400, mode: 'annual_avg' },
       });
     }
-  } else if (monthlyKwh >= 350 && qinghai && beijing && shanghai && hainan) {
+  } else if (monthlyKwh >= 350 && qinghai && beijing && shanghai) {
     const qh400 = calcProvinceBill(qinghai, 400, 'annual_avg');
     const bj400 = calcProvinceBill(beijing, 400, 'annual_avg');
     const shNow = ranked.find((r) => r.province.code === 'SH');
-    const hiNow = ranked.find((r) => r.province.code === 'HI');
+    const topNow = ranked[0];
+    const topNowName = topNow
+      ? formatProvinceWithRegion(topNow.province.province, topNow.region)
+      : '海南';
     candidates.push({
       id: 'high-kwh-qinghai-beijing',
       badge: '阶梯档宽反差',
       headline: `400 度青海（${qh400.monthlyBill.toFixed(2)} 元）反超北京（${bj400.monthlyBill.toFixed(2)} 元）`,
-      detail: `青海首档仅 0.3771 元但 230 度即进三档；而北京一二档宽至 400 度。当前电量下 ${hiNow?.province.province ?? '海南'} 居第 ${hiNow?.rank ?? 1}，上海排第 ${shNow?.rank ?? 7}。`,
+      detail: `青海首档仅 0.3771 元但 230 度即进三档；而北京一二档宽至 400 度。当前电量下 ${topNowName} 居第 ${topNow?.rank ?? 1}，上海排第 ${shNow?.rank ?? 7}。`,
       action:
         monthlyKwh !== 400 || mode !== 'annual_avg'
           ? { label: '切至 400 度全年均摊', kwh: 400, mode: 'annual_avg', provinceCode: 'QH' }
@@ -621,18 +634,28 @@ export function computeDynamicInsights(
   if (xinjiang && ranked.length > 0) {
     const top = ranked[0];
     const xj = ranked.find((r) => r.province.code === 'XJ');
-    if (xj) {
+    if (xj && monthlyKwh > 0 && top.monthlyBill - xj.monthlyBill > 1e-6) {
       const diff = top.monthlyBill - xj.monthlyBill;
+      const topName = formatProvinceWithRegion(top.province.province, top.region);
+      const xjName = formatProvinceWithRegion(xj.province.province, xj.region);
       candidates.push({
         id: 'xinjiang-flat',
         badge: '无阶梯一口价',
-        headline: `新疆全疆 0.39 元/度无阶梯，本月比 ${top.province.province} 省 ${diff.toFixed(2)} 元`,
-        detail: `全国唯一不设阶梯加价的省份，无论用多少度均按 0.39 元/度计费（克拉玛依独山子低至 0.37 元/度），电量越高优势越明显。`,
+        headline: `${xjName} ${xj.avgPrice.toFixed(2)} 元/度无阶梯，本月比 ${topName} 省 ${diff.toFixed(2)} 元`,
+        detail: `全国唯一不设阶梯加价的省份，无论用多少度均按固定单价计费（全疆 0.39 元/度，克拉玛依独山子低至 0.37 元/度），电量越高优势越明显。`,
         action:
           selectedProvinceCode !== 'XJ'
             ? { label: '查看新疆一口价', provinceCode: 'XJ' }
             : undefined,
       });
+    }
+  }
+
+  if (selectedProvinceCode === 'XJ' || monthlyKwh >= 500) {
+    const xjInsight = candidates.find((c) => c.id === 'xinjiang-flat');
+    if (xjInsight) {
+      const others = candidates.filter((c) => c.id !== 'xinjiang-flat');
+      return [xjInsight, ...others].slice(0, 2);
     }
   }
 

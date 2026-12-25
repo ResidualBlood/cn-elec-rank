@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TARIFF_DATASET } from './data';
+import { buildTextSummary } from './share-card';
 import {
   calcProvinceBill,
   calcThreePersonReferenceKwh,
@@ -233,5 +234,88 @@ describe('CALC-SPEC regression assertions on verified official facts', () => {
 
     const bj = TARIFF_DATASET.provinces.find((p) => p.code === 'BJ')!;
     expect(calcThreePersonReferenceKwh(bj.yearbookPerCapita2023)).toBe(385);
+  });
+
+  it('keeps dynamic insights consistent when GD is switched to gd-9 at 200 kWh and 400 kWh', () => {
+    const regions = { GD: 'gd-9' };
+    const ranked200 = rankProvinces(TARIFF_DATASET.provinces, 200, 'annual_avg', regions);
+    const insights200 = computeDynamicInsights(
+      TARIFF_DATASET.provinces,
+      ranked200,
+      'GD',
+      200,
+      'annual_avg',
+      regions,
+    );
+    expect(insights200.every((item) => !item.headline.includes('上海第一'))).toBe(true);
+    expect(insights200.every((item) => !item.headline.includes('跌至第 7'))).toBe(true);
+
+    const ranked400 = rankProvinces(TARIFF_DATASET.provinces, 400, 'annual_avg', regions);
+    const sh400 = ranked400.find((r) => r.province.code === 'SH')!;
+    expect(sh400.rank).toBe(8);
+    const insights400 = computeDynamicInsights(
+      TARIFF_DATASET.provinces,
+      ranked400,
+      'GD',
+      400,
+      'annual_avg',
+      regions,
+    );
+    expect(insights400.every((item) => !item.detail.includes('上海排第 7'))).toBe(true);
+    expect(insights400.some((item) => item.detail.includes('上海排第 8'))).toBe(true);
+  });
+
+  it('uses actual monthlyKwh in summer_jul Tibet insight when kWh < 100', () => {
+    const ranked50 = rankProvinces(TARIFF_DATASET.provinces, 50, 'summer_jul');
+    const insights50 = computeDynamicInsights(TARIFF_DATASET.provinces, ranked50, 'XZ', 50, 'summer_jul');
+    const tibetInsight = insights50.find((item) => item.id === 'tibet-reverse-live');
+    expect(tibetInsight).toBeDefined();
+    expect(tibetInsight!.detail).toContain('50 度');
+    expect(tibetInsight!.detail).not.toContain('当前 100 度');
+  });
+
+  it('surfaces xinjiang-flat insight when Xinjiang is selected or monthlyKwh >= 500', () => {
+    const ranked300 = rankProvinces(TARIFF_DATASET.provinces, 300, 'annual_avg');
+    const insightsXj = computeDynamicInsights(TARIFF_DATASET.provinces, ranked300, 'XJ', 300, 'annual_avg');
+    expect(insightsXj.some((item) => item.id === 'xinjiang-flat')).toBe(true);
+
+    const ranked600 = rankProvinces(TARIFF_DATASET.provinces, 600, 'annual_avg');
+    const insights600 = computeDynamicInsights(TARIFF_DATASET.provinces, ranked600, 'SH', 600, 'annual_avg');
+    expect(insights600.some((item) => item.id === 'xinjiang-flat')).toBe(true);
+  });
+
+  it('formats buildTextSummary accurately for 0 kWh and non-default sub-regions', () => {
+    const rankedZero = rankProvinces(TARIFF_DATASET.provinces, 0, 'annual_avg');
+    const shZero = rankedZero.find((r) => r.province.code === 'SH')!;
+    const insightsZero = computeDynamicInsights(TARIFF_DATASET.provinces, rankedZero, 'SH', 0, 'annual_avg');
+    const summaryZero = buildTextSummary({
+      selected: shZero,
+      ranked: rankedZero,
+      monthlyKwh: 0,
+      mode: 'annual_avg',
+      insight: insightsZero[0],
+    });
+    expect(summaryZero).toContain('各省同为 ¥0.00，暂无排名差异');
+    expect(summaryZero).not.toContain('同电量最贵');
+
+    const regions = { GD: 'gd-9' };
+    const rankedGd9 = rankProvinces(TARIFF_DATASET.provinces, 200, 'annual_avg', regions);
+    const shGd9 = rankedGd9.find((r) => r.province.code === 'SH')!;
+    const insightsGd9 = computeDynamicInsights(
+      TARIFF_DATASET.provinces,
+      rankedGd9,
+      'SH',
+      200,
+      'annual_avg',
+      regions,
+    );
+    const summaryGd9 = buildTextSummary({
+      selected: shGd9,
+      ranked: rankedGd9,
+      monthlyKwh: 200,
+      mode: 'annual_avg',
+      insight: insightsGd9[0],
+    });
+    expect(summaryGd9).toContain('广东（潮汕/揭阳/肇庆/云浮等）');
   });
 });

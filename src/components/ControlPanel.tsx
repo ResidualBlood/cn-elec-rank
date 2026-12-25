@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   formatKwh,
   formatPrice,
@@ -43,17 +44,34 @@ export function ControlPanel({
 }: ControlPanelProps) {
   const ref3PersonKwh = calcThreePersonReferenceKwh(selectedProvince.yearbookPerCapita2023);
   const sliderValue = Math.min(monthlyKwh, 1000);
+  const [kwhDraft, setKwhDraft] = useState<string>(String(monthlyKwh));
+
+  useEffect(() => {
+    setKwhDraft((prev) => {
+      if (prev === '' && monthlyKwh === 0) {
+        return '';
+      }
+      return String(monthlyKwh);
+    });
+  }, [monthlyKwh]);
 
   const handleNumericInput = (raw: string): void => {
-    if (raw === '') {
+    const cleaned = raw.replace(/[^0-9]/g, '');
+    if (cleaned === '') {
+      setKwhDraft('');
       onChangeKwh(0);
       return;
     }
-    const parsed = Number(raw);
+    const parsed = Number(cleaned);
     if (Number.isFinite(parsed)) {
       const clamped = Math.max(0, Math.min(2000, Math.round(parsed)));
+      setKwhDraft(String(clamped));
       onChangeKwh(clamped);
     }
+  };
+
+  const handleNumericBlur = (): void => {
+    setKwhDraft(String(monthlyKwh));
   };
 
   return (
@@ -180,12 +198,11 @@ export function ControlPanel({
             <div className="kwh-input-group">
               <input
                 id="kwh-input"
-                type="number"
-                min={0}
-                max={2000}
-                step={5}
-                value={monthlyKwh}
+                type="text"
+                inputMode="numeric"
+                value={kwhDraft}
                 onChange={(event) => handleNumericInput(event.target.value)}
+                onBlur={handleNumericBlur}
                 className="kwh-number-input tnum"
                 aria-label="直接输入月用电量（最高 2000 度）"
               />
