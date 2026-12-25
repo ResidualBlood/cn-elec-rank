@@ -82,6 +82,9 @@ export function App() {
   const toastTimerRef = useRef<number | null>(null);
   const urlSyncTimerRef = useRef<number | null>(null);
   const skipNextUrlSyncRef = useRef<boolean>(false);
+  const lastSyncedSearchRef = useRef<string>(
+    typeof window !== 'undefined' ? window.location.search : '',
+  );
 
   const showToast = useCallback((message: string): void => {
     setToastMessage(message);
@@ -273,6 +276,10 @@ export function App() {
 
   useEffect(() => {
     const handlePopState = (): void => {
+      if (window.location.search === lastSyncedSearchRef.current) {
+        return;
+      }
+      lastSyncedSearchRef.current = window.location.search;
       cancelKwhTween();
       const restored = parseUrlState(window.location.search, provinces);
       skipNextUrlSyncRef.current = true;
@@ -313,7 +320,12 @@ export function App() {
     urlSyncTimerRef.current = window.setTimeout(() => {
       urlSyncTimerRef.current = null;
       try {
-        window.history.replaceState(null, '', nextUrl);
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${query}${window.location.hash}`,
+        );
+        lastSyncedSearchRef.current = window.location.search;
       } catch {
         return;
       }
