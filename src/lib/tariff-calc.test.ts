@@ -370,17 +370,18 @@ describe('CALC-SPEC regression assertions on verified official facts', () => {
 });
 
 describe('curve-data sampling and callout anti-overlap', () => {
-  it('samples all 31 provinces accurately and adapts X axis smoothly above 800 kWh', () => {
-    expect(computeCurveXMax(0)).toBe(800);
-    expect(computeCurveXMax(300)).toBe(800);
-    expect(computeCurveXMax(800)).toBe(800);
-    expect(computeCurveXMax(850)).toBe(900);
+  it('samples all 31 provinces accurately, aligns 0-1000 default range, and adapts smoothly above 1000 kWh', () => {
+    expect(computeCurveXMax(0)).toBe(1000);
+    expect(computeCurveXMax(300)).toBe(1000);
+    expect(computeCurveXMax(800)).toBe(1000);
+    expect(computeCurveXMax(1000)).toBe(1000);
+    expect(computeCurveXMax(1050)).toBe(1100);
     expect(computeCurveXMax(1250)).toBe(1300);
     expect(computeCurveXMax(2000)).toBe(2000);
 
-    const ds = buildCurveDataset(TARIFF_DATASET.provinces, 'annual_avg', {}, 800, false);
+    const ds = buildCurveDataset(TARIFF_DATASET.provinces, 'annual_avg', {}, 1000, false);
     expect(ds.series).toHaveLength(31);
-    expect(ds.xMax).toBe(800);
+    expect(ds.xMax).toBe(1000);
     expect(ds.yMin).toBeLessThanOrEqual(0.35);
     expect(ds.yMax).toBeGreaterThanOrEqual(0.8);
 
@@ -409,15 +410,43 @@ describe('curve-data sampling and callout anti-overlap', () => {
     }
   });
 
+  it('includes every real monthly tier inflection across all 31 provinces, regions, and seasons in sampleKwhs', () => {
+    for (const xMax of [1000, 1300, 2000]) {
+      const ds = buildCurveDataset(TARIFF_DATASET.provinces, 'annual_avg', {}, xMax, false);
+      for (const province of TARIFF_DATASET.provinces) {
+        for (const region of province.regions) {
+          for (const season of region.seasons) {
+            for (const tier of season.tiers) {
+              if (tier.upTo === null) {
+                continue;
+              }
+              const monthlyBp = season.period === 'annual' ? tier.upTo / 12 : tier.upTo;
+              if (monthlyBp <= xMax + 1e-9) {
+                const matched = ds.sampleKwhs.some((k) => Math.abs(k - monthlyBp) < 1e-5);
+                expect(matched).toBe(true);
+              }
+            }
+          }
+        }
+      }
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 250) < 1e-5)).toBe(true);
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 270) < 1e-5)).toBe(true);
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 290) < 1e-5)).toBe(true);
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 390) < 1e-5)).toBe(true);
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 4700 / 12) < 1e-5)).toBe(true);
+      expect(ds.sampleKwhs.some((k) => Math.abs(k - 460) < 1e-5)).toBe(true);
+    }
+  });
+
   it('captures Tibet summer_jul downward reverse-tier curve and resolves overlapping right callouts', () => {
-    const dsSummer = buildCurveDataset(TARIFF_DATASET.provinces, 'summer_jul', {}, 800, false);
+    const dsSummer = buildCurveDataset(TARIFF_DATASET.provinces, 'summer_jul', {}, 1000, false);
     const xz = dsSummer.series.find((s) => s.province.code === 'XZ')!;
     const p100 = xz.points.find((pt) => pt.kwh === 100)!;
     const p400 = xz.points.find((pt) => pt.kwh === 400)!;
-    const p800 = xz.points.find((pt) => pt.kwh === 800)!;
+    const p1000 = xz.points.find((pt) => pt.kwh === 1000)!;
     expect(p100.avgPrice).toBeCloseTo(0.49, 6);
     expect(p400.avgPrice).toBeCloseTo(159.25 / 400, 6);
-    expect(p800.avgPrice).toBeLessThan(p400.avgPrice);
+    expect(p1000.avgPrice).toBeLessThan(p400.avgPrice);
 
     const laidOut = resolveCalloutLayout(
       [

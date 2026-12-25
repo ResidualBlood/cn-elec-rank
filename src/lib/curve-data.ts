@@ -39,12 +39,7 @@ export interface RightCalloutItem {
   tone: 'selected' | 'high' | 'low' | 'neutral';
 }
 
-const DEFAULT_X_MAX = 800;
-
-const KEY_BREAKPOINTS = [
-  0, 50, 100, 130, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 260, 280,
-  300, 310, 320, 330, 340, 350, 400, 420, 450, 480, 500, 600, 700, 800,
-];
+export const DEFAULT_X_MAX = 1000;
 
 export function computeCurveXMax(monthlyKwh: number): number {
   if (!Number.isFinite(monthlyKwh) || monthlyKwh <= DEFAULT_X_MAX) {
@@ -53,24 +48,58 @@ export function computeCurveXMax(monthlyKwh: number): number {
   return Math.min(2000, Math.ceil(monthlyKwh / 100) * 100);
 }
 
-export function buildSampleKwhs(xMax: number): number[] {
-  const set = new Set<number>();
-  const step = xMax <= 800 ? 20 : 40;
-  for (let k = 0; k <= xMax; k += step) {
-    set.add(k);
-  }
-  for (const bp of KEY_BREAKPOINTS) {
-    if (bp <= xMax) {
-      set.add(bp);
+export function extractMonthlyBreakpoints(
+  provinces: readonly ProvinceTariff[],
+  xMax: number,
+): number[] {
+  const raw: number[] = [];
+  for (const province of provinces) {
+    for (const region of province.regions) {
+      for (const season of region.seasons) {
+        for (const tier of season.tiers) {
+          if (tier.upTo === null) {
+            continue;
+          }
+          const monthlyBp = season.period === 'annual' ? tier.upTo / 12 : tier.upTo;
+          if (monthlyBp >= 0 && monthlyBp <= xMax + 1e-9) {
+            raw.push(Math.min(xMax, monthlyBp));
+          }
+        }
+      }
     }
   }
-  set.add(xMax);
-  return Array.from(set).sort((a, b) => a - b);
+  return raw;
+}
+
+export function buildSampleKwhs(
+  xMax: number,
+  provinces: readonly ProvinceTariff[] = [],
+): number[] {
+  const candidates: number[] = [];
+  const step = xMax <= DEFAULT_X_MAX ? 20 : 40;
+  for (let k = 0; k <= xMax; k += step) {
+    candidates.push(k);
+  }
+  candidates.push(xMax);
+  for (const bp of extractMonthlyBreakpoints(provinces, xMax)) {
+    candidates.push(bp);
+  }
+  candidates.sort((a, b) => a - b);
+
+  const deduped: number[] = [];
+  for (const val of candidates) {
+    if (deduped.length === 0 || val - deduped[deduped.length - 1] > 1e-6) {
+      deduped.push(val);
+    }
+  }
+  return deduped;
 }
 
 export function buildXTicks(xMax: number, compact: boolean): number[] {
   if (xMax <= DEFAULT_X_MAX) {
-    return compact ? [0, 200, 400, 600, 800] : [0, 150, 240, 300, 400, 600, 800];
+    return compact
+      ? [0, 200, 400, 600, 800, 1000]
+      : [0, 150, 240, 300, 400, 600, 800, 1000];
   }
   if (compact) {
     const mid = Math.round(xMax / 2 / 100) * 100;
@@ -98,7 +127,7 @@ export function buildCurveDataset(
   compactXTicks = false,
 ): CurveDataset {
   const xMax = Math.max(DEFAULT_X_MAX, Math.min(2000, Math.round(xMaxInput)));
-  const sampleKwhs = buildSampleKwhs(xMax);
+  const sampleKwhs = buildSampleKwhs(xMax, provinces);
   let minAvg = Number.POSITIVE_INFINITY;
   let maxAvg = Number.NEGATIVE_INFINITY;
 

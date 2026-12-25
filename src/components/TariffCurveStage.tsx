@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildCurveDataset,
   computeCurveXMax,
+  DEFAULT_X_MAX,
   resolveCalloutLayout,
   type ProvinceCurveSeries,
 } from '../lib/curve-data';
@@ -54,15 +55,23 @@ export function TariffCurveStage({
   const dragStateRef = useRef<{
     active: boolean;
     pointerId: number;
+    pointerType: string;
     startX: number;
+    startY: number;
     moved: boolean;
+    captured: boolean;
     lockedXMax: number;
+    curveCode: string | null;
   }>({
     active: false,
     pointerId: -1,
+    pointerType: 'mouse',
     startX: 0,
+    startY: 0,
     moved: false,
-    lockedXMax: 800,
+    captured: false,
+    lockedXMax: DEFAULT_X_MAX,
+    curveCode: null,
   });
 
   const [containerWidth, setContainerWidth] = useState<number>(1120);
@@ -214,7 +223,7 @@ export function TariffCurveStage({
     }
     const localX = ((clientX - rect.left) / rect.width) * svgWidth;
     const ratio = Math.max(0, Math.min(1, (localX - plotLeft) / plotW));
-    const step = lockedXMax > 800 ? 10 : 5;
+    const step = lockedXMax > DEFAULT_X_MAX ? 10 : 5;
     const raw = Math.round((ratio * lockedXMax) / step) * step;
     return Math.max(0, Math.min(lockedXMax, raw));
   };
@@ -224,52 +233,95 @@ export function TariffCurveStage({
       return;
     }
     const target = event.target as Element | null;
-    const clickedCurveCode = target?.getAttribute('data-curve-code');
+    const clickedCurveCode = target?.getAttribute('data-curve-code') ?? null;
     const lockedXMax = computeCurveXMax(monthlyKwh);
+    const isMouse = event.pointerType === 'mouse';
     dragStateRef.current = {
       active: true,
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       startX: event.clientX,
+      startY: event.clientY,
       moved: false,
+      captured: isMouse,
       lockedXMax,
+      curveCode: clickedCurveCode,
     };
-    setIsDragging(true);
     setHoverInfo(null);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    if (!clickedCurveCode) {
-      onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
+    if (isMouse) {
+      setIsDragging(true);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (!clickedCurveCode) {
+        onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
+      }
     }
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
-    if (!dragStateRef.current.active) {
+    const drag = dragStateRef.current;
+    if (!drag.active || drag.pointerId !== event.pointerId) {
       return;
     }
-    if (Math.abs(event.clientX - dragStateRef.current.startX) >= 4) {
-      dragStateRef.current.moved = true;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved) {
+      if (drag.pointerType !== 'mouse') {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+          drag.active = false;
+          drag.curveCode = null;
+          setIsDragging(false);
+          return;
+        }
+        if (Math.abs(dx) > 5 && Math.abs(dx) >= Math.abs(dy)) {
+          drag.moved = true;
+          drag.captured = true;
+          setIsDragging(true);
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+      } else if (Math.abs(dx) >= 4) {
+        drag.moved = true;
+      }
     }
-    if (dragStateRef.current.moved) {
-      onChangeKwh(clientXToKwh(event.clientX, dragStateRef.current.lockedXMax));
+    if (drag.moved) {
+      onChangeKwh(clientXToKwh(event.clientX, drag.lockedXMax));
+    }
+  };
+
+  const handlePointerCancel = (event: React.PointerEvent<SVGSVGElement>): void => {
+    const drag = dragStateRef.current;
+    if (!drag.active || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    const { captured, pointerId } = drag;
+    drag.active = false;
+    drag.moved = false;
+    drag.captured = false;
+    drag.curveCode = null;
+    setIsDragging(false);
+    if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
+      event.currentTarget.releasePointerCapture(pointerId);
     }
   };
 
   const handlePointerUp = (event: React.PointerEvent<SVGSVGElement>): void => {
-    if (!dragStateRef.current.active) {
+    const drag = dragStateRef.current;
+    if (!drag.active || drag.pointerId !== event.pointerId) {
       return;
     }
-    const { moved, pointerId } = dragStateRef.current;
-    dragStateRef.current.active = false;
+    const { moved, captured, pointerId, curveCode, lockedXMax } = drag;
+    drag.active = false;
+    drag.moved = false;
+    drag.captured = false;
+    drag.curveCode = null;
     setIsDragging(false);
-    if (event.currentTarget.hasPointerCapture(pointerId)) {
+    if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
       event.currentTarget.releasePointerCapture(pointerId);
     }
     if (!moved) {
-      const target = event.target as Element | null;
-      const clickedCurveCode = target?.getAttribute('data-curve-code');
-      if (clickedCurveCode) {
-        onSelectProvince(clickedCurveCode);
+      if (curveCode) {
+        onSelectProvince(curveCode);
       } else {
-        onChangeKwh(clientXToKwh(event.clientX, dragStateRef.current.lockedXMax));
+        onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
       }
     }
   };
@@ -345,7 +397,7 @@ export function TariffCurveStage({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onKeyDown={handleKeyDown}
           onMouseLeave={() => setHoverInfo(null)}
         >
@@ -472,7 +524,7 @@ export function TariffCurveStage({
                     d={d}
                     fill="none"
                     stroke="transparent"
-                    strokeWidth={isCompact ? 6 : 10}
+                    strokeWidth={isCompact ? 8 : 10}
                     data-curve-code={item.province.code}
                     className="curve-hit-path"
                     onMouseMove={(event) => handleCurveHover(item, event)}
