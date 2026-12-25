@@ -1,0 +1,237 @@
+import { describe, expect, it } from 'vitest';
+import { TARIFF_DATASET } from './data';
+import {
+  calcProvinceBill,
+  calcThreePersonReferenceKwh,
+  calcTieredBill,
+  computeDynamicInsights,
+  rankProvinces,
+  type CalculationMode,
+} from './tariff-calc';
+
+const BOUNDARY_KWH_LIST = [0, 1, 100, 150, 170, 200, 260, 300, 400, 500, 600, 1000, 2000];
+const ALL_MODES: CalculationMode[] = ['annual_avg', 'summer_jul', 'winter_jan'];
+
+describe('calcTieredBill', () => {
+  it('handles zero kWh using first tier price for avg and marginal price', () => {
+    const res = calcTieredBill(
+      [
+        { label: '第一档', upTo: 200, price: 0.5 },
+        { label: '第二档', upTo: 400, price: 0.55 },
+        { label: '第三档', upTo: null, price: 0.8 },
+      ],
+      0,
+    );
+    expect(res.totalCost).toBe(0);
+    expect(res.avgPrice).toBe(0.5);
+    expect(res.marginalPrice).toBe(0.5);
+    expect(res.segments.every((s) => s.kwh === 0 && s.cost === 0)).toBe(true);
+  });
+
+  it('rejects negative kWh and empty tiers', () => {
+    expect(() => calcTieredBill([{ label: '一档', upTo: null, price: 0.5 }], -1)).toThrow();
+    expect(() => calcTieredBill([], 100)).toThrow();
+  });
+
+  it('computes four-segment Yunnan tariff accurately', () => {
+    const yn = TARIFF_DATASET.provinces.find((p) => p.code === 'YN')!;
+    const res = calcProvinceBill(yn, 400, 'annual_avg');
+    const expectedAnnual = 1560 * 0.36 + (3600 - 1560) * 0.45 + (4680 - 3600) * 0.5 + (4800 - 4680) * 0.8;
+    expect(res.annualBill).toBeCloseTo(expectedAnnual, 6);
+    expect(res.monthlyBill).toBeCloseTo(expectedAnnual / 12, 6);
+    expect(res.breakdown).toHaveLength(4);
+    expect(res.marginalPrice).toBe(0.8);
+  });
+});
+
+describe('CALC-SPEC invariants across all 31 provinces, sub-regions, modes, and kWh boundaries', () => {
+  it('has exactly 31 provinces in dataset', () => {
+    expect(TARIFF_DATASET.provinces).toHaveLength(31);
+  });
+
+  it('preserves conservation of kWh and cost across all combinations', () => {
+    for (const province of TARIFF_DATASET.provinces) {
+      for (const region of province.regions) {
+        for (const mode of ALL_MODES) {
+          for (const kwh of BOUNDARY_KWH_LIST) {
+            const res = calcProvinceBill(province, kwh, mode, region.id);
+            const sumKwh = res.breakdown.reduce((acc, item) => acc + item.kwh, 0);
+            const sumCost = res.breakdown.reduce((acc, item) => acc + item.cost, 0);
+
+            expect(Math.abs(sumKwh - kwh)).toBeLessThan(1e-6);
+            expect(Math.abs(sumCost - res.monthlyBill)).toBeLessThan(1e-6);
+            expect(res.monthlyBill).toBeGreaterThanOrEqual(0);
+            if (kwh > 0) {
+              expect(Math.abs(res.avgPrice - res.monthlyBill / kwh)).toBeLessThan(1e-9);
+            }
+            for (const seg of res.breakdown) {
+              expect(Math.abs(seg.cost - seg.kwh * seg.price)).toBeLessThan(1e-6);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('maintains strict monotonicity of total monthlyBill as kWh increases', () => {
+    for (const province of TARIFF_DATASET.provinces) {
+      for (const region of province.regions) {
+        for (const mode of ALL_MODES) {
+          let prevBill = -1;
+          for (const kwh of BOUNDARY_KWH_LIST) {
+            const res = calcProvinceBill(province, kwh, mode, region.id);
+            expect(res.monthlyBill).toBeGreaterThan(prevBill);
+            prevBill = res.monthlyBill;
+          }
+        }
+      }
+    }
+  });
+
+  it('exhibits strictly decreasing average price in Tibet wet season (summer_jul) above 100 kWh', () => {
+    const xz = TARIFF_DATASET.provinces.find((p) => p.code === 'XZ')!;
+    const r100 = calcProvinceBill(xz, 100, 'summer_jul');
+    const r200 = calcProvinceBill(xz, 200, 'summer_jul');
+    const r300 = calcProvinceBill(xz, 300, 'summer_jul');
+    const r400 = calcProvinceBill(xz, 400, 'summer_jul');
+    const r500 = calcProvinceBill(xz, 500, 'summer_jul');
+
+    expect(r100.avgPrice).toBeCloseTo(0.49, 6);
+    expect(r300.avgPrice).toBeCloseTo(0.4165, 6);
+    expect(r500.avgPrice).toBeCloseTo(0.3871, 6);
+
+    expect(r100.avgPrice).toBeGreaterThan(r200.avgPrice);
+    expect(r200.avgPrice).toBeGreaterThan(r300.avgPrice);
+    expect(r300.avgPrice).toBeGreaterThan(r400.avgPrice);
+    expect(r400.avgPrice).toBeGreaterThan(r500.avgPrice);
+  });
+
+  it('is strictly linear for all Xinjiang flat-rate regions across all modes', () => {
+    const xj = TARIFF_DATASET.provinces.find((p) => p.code === 'XJ')!;
+    const expectedRates: Record<string, number> = {
+      'xj-1': 0.39,
+      'xj-2': 0.376,
+      'xj-3': 0.37,
+    };
+
+    for (const region of xj.regions) {
+      const rate = expectedRates[region.id];
+      for (const mode of ALL_MODES) {
+        for (const kwh of BOUNDARY_KWH_LIST) {
+          const res = calcProvinceBill(xj, kwh, mode, region.id);
+          expect(res.monthlyBill).toBeCloseTo(kwh * rate, 9);
+          expect(res.avgPrice).toBeCloseTo(rate, 9);
+          expect(res.marginalPrice).toBeCloseTo(rate, 9);
+        }
+      }
+    }
+  });
+
+  it('uses stable code tie-breaking and standard competition ranking (1, 2, 2, 4)', () => {
+    const rankedZero = rankProvinces(TARIFF_DATASET.provinces, 0, 'annual_avg');
+    expect(rankedZero).toHaveLength(31);
+    expect(rankedZero.every((r) => r.rank === 1)).toBe(true);
+    for (let i = 1; i < rankedZero.length; i += 1) {
+      expect(rankedZero[i - 1].province.code.localeCompare(rankedZero[i].province.code)).toBeLessThan(0);
+    }
+
+    const synthetic = [
+      { ...TARIFF_DATASET.provinces[0], code: 'ZZ' },
+      { ...TARIFF_DATASET.provinces[0], code: 'AA' },
+      { ...TARIFF_DATASET.provinces.find((p) => p.code === 'SH')!, code: 'SH' },
+      { ...TARIFF_DATASET.provinces.find((p) => p.code === 'XJ')!, code: 'XJ' },
+    ];
+    const ranked = rankProvinces(synthetic, 200, 'annual_avg');
+    expect(ranked.map((r) => [r.province.code, r.rank])).toEqual([
+      ['SH', 1],
+      ['AA', 2],
+      ['ZZ', 2],
+      ['XJ', 4],
+    ]);
+  });
+});
+
+describe('CALC-SPEC regression assertions on verified official facts', () => {
+  it('200 kWh annual_avg: Shanghai #1 (123.40), Qinghai #31 (77.92)', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 200, 'annual_avg');
+    expect(ranked[0].province.code).toBe('SH');
+    expect(ranked[0].rank).toBe(1);
+    expect(ranked[0].monthlyBill.toFixed(2)).toBe('123.40');
+
+    const last = ranked[ranked.length - 1];
+    expect(last.province.code).toBe('QH');
+    expect(last.rank).toBe(31);
+    expect(last.monthlyBill.toFixed(2)).toBe('77.92');
+  });
+
+  it('300 kWh annual_avg: Hainan #1 (188.78) overtakes Shanghai #2 (187.10), Xinjiang #31 (117.00)', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 300, 'annual_avg');
+    expect(ranked[0].province.code).toBe('HI');
+    expect(ranked[0].rank).toBe(1);
+    expect(ranked[0].monthlyBill.toFixed(2)).toBe('188.78');
+
+    expect(ranked[1].province.code).toBe('SH');
+    expect(ranked[1].rank).toBe(2);
+    expect(ranked[1].monthlyBill.toFixed(2)).toBe('187.10');
+
+    const last = ranked[ranked.length - 1];
+    expect(last.province.code).toBe('XJ');
+    expect(last.rank).toBe(31);
+    expect(last.monthlyBill.toFixed(2)).toBe('117.00');
+  });
+
+  it('400 kWh annual_avg: Hainan #1 (270.86), Henan #2 (270.00), Shanghai #7 (253.80), Qinghai (205.84) > Beijing (203.32)', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 400, 'annual_avg');
+    expect(ranked[0].province.code).toBe('HI');
+    expect(ranked[0].rank).toBe(1);
+    expect(ranked[0].monthlyBill.toFixed(2)).toBe('270.86');
+
+    expect(ranked[1].province.code).toBe('HA');
+    expect(ranked[1].rank).toBe(2);
+    expect(ranked[1].monthlyBill.toFixed(2)).toBe('270.00');
+
+    const sh = ranked.find((r) => r.province.code === 'SH')!;
+    expect(sh.rank).toBe(7);
+    expect(sh.monthlyBill.toFixed(2)).toBe('253.80');
+
+    const qh = ranked.find((r) => r.province.code === 'QH')!;
+    const bj = ranked.find((r) => r.province.code === 'BJ')!;
+    expect(qh.monthlyBill.toFixed(2)).toBe('205.84');
+    expect(bj.monthlyBill.toFixed(2)).toBe('203.32');
+    expect(qh.monthlyBill).toBeGreaterThan(bj.monthlyBill);
+    expect(qh.rank).toBeLessThan(bj.rank);
+  });
+
+  it('summer_jul 400 kWh: Tibet = 159.25, second cheapest above Xinjiang 156.00', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 400, 'summer_jul');
+    const xz = ranked.find((r) => r.province.code === 'XZ')!;
+    const xj = ranked.find((r) => r.province.code === 'XJ')!;
+    expect(xz.monthlyBill).toBeCloseTo(159.25, 6);
+    expect(xz.monthlyBill.toFixed(2)).toBe('159.25');
+    expect(xj.monthlyBill.toFixed(2)).toBe('156.00');
+    expect(xz.rank).toBe(30);
+    expect(xj.rank).toBe(31);
+  });
+
+  it('Guangdong switched to gd-9 (0.6789) at 200 kWh becomes #1 (135.78) above Shanghai (123.40)', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 200, 'annual_avg', { GD: 'gd-9' });
+    expect(ranked[0].province.code).toBe('GD');
+    expect(ranked[0].region.id).toBe('gd-9');
+    expect(ranked[0].rank).toBe(1);
+    expect(ranked[0].monthlyBill.toFixed(2)).toBe('135.78');
+
+    expect(ranked[1].province.code).toBe('SH');
+    expect(ranked[1].rank).toBe(2);
+    expect(ranked[1].monthlyBill.toFixed(2)).toBe('123.40');
+  });
+
+  it('generates two live dynamic insights and valid 3-person reference kWh', () => {
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 300, 'annual_avg');
+    const insights = computeDynamicInsights(TARIFF_DATASET.provinces, ranked, 'SH', 300, 'annual_avg');
+    expect(insights).toHaveLength(2);
+    expect(insights.every((item) => item.headline.length > 0 && item.detail.length > 0)).toBe(true);
+
+    const bj = TARIFF_DATASET.provinces.find((p) => p.code === 'BJ')!;
+    expect(calcThreePersonReferenceKwh(bj.yearbookPerCapita2023)).toBe(385);
+  });
+});

@@ -1,0 +1,118 @@
+import type { CalculationMode, RegionTariff } from './tariff-calc';
+
+const REGION_COMPACT_LABELS: Record<string, string> = {
+  'he-1': '全省标准',
+  'he-2': '未开征附加地区（如廊坊）',
+  'nm-1': '蒙西电网',
+  'nm-2': '蒙东·赤峰通辽',
+  'nm-3': '蒙东·呼伦贝尔',
+  'nm-4': '蒙东·兴安',
+  'gd-1': '广州/东莞/韶关',
+  'gd-2': '梅州',
+  'gd-3': '佛山/江门/清远',
+  'gd-4': '珠海/湛江',
+  'gd-5': '中山/茂名/河源',
+  'gd-6': '惠州',
+  'gd-7': '阳江',
+  'gd-8': '深圳',
+  'gd-9': '潮汕/揭阳/肇庆/云浮等',
+  'sn-1': '陕西电网',
+  'sn-2': '榆林电网',
+  'xj-1': '全疆（除克拉玛依）',
+  'xj-2': '克拉玛依（市区）',
+  'xj-3': '克拉玛依（独山子区）',
+};
+
+export function formatYuan(value: number): string {
+  return value.toFixed(2);
+}
+
+export function formatSignedYuan(value: number): string {
+  const abs = Math.abs(value).toFixed(2);
+  if (Math.abs(value) < 0.005) {
+    return '0.00';
+  }
+  return value > 0 ? `+${abs}` : `-${abs}`;
+}
+
+export function formatPrice(price: number): string {
+  const fixed = price.toFixed(4).replace(/0+$/, '');
+  const parts = fixed.split('.');
+  if (parts.length === 1) {
+    return `${parts[0]}.00`;
+  }
+  if (parts[1].length < 2) {
+    return `${parts[0]}.${parts[1].padEnd(2, '0')}`;
+  }
+  return fixed;
+}
+
+export function formatKwh(kwh: number): string {
+  if (Math.abs(kwh - Math.round(kwh)) < 1e-6) {
+    return String(Math.round(kwh));
+  }
+  return Number(kwh.toFixed(1)).toString();
+}
+
+export function getRegionCompactLabel(region: RegionTariff): string {
+  return REGION_COMPACT_LABELS[region.id] ?? region.shortName.replace(/[、，,]+$/, '');
+}
+
+export function getModeLabel(mode: CalculationMode): string {
+  switch (mode) {
+    case 'annual_avg':
+      return '全年均摊';
+    case 'summer_jul':
+      return '7 月夏季';
+    case 'winter_jan':
+      return '1 月冬季';
+  }
+}
+
+export function getModeShortLabel(mode: CalculationMode): string {
+  switch (mode) {
+    case 'annual_avg':
+      return '全年均摊月电费';
+    case 'summer_jul':
+      return '7 月夏季单月';
+    case 'winter_jan':
+      return '1 月冬季单月';
+  }
+}
+
+export function getTierColor(tierIndex: number, isReverseTier: boolean, isFlat: boolean, totalTiers: number): string {
+  if (isFlat) {
+    return '#1F7A72';
+  }
+  if (isReverseTier) {
+    const reversePalette = ['#1F7A72', '#2E968C', '#4AB3A8'];
+    return reversePalette[Math.min(tierIndex, reversePalette.length - 1)];
+  }
+  if (totalTiers === 4) {
+    const fourPalette = ['#2E9E8F', '#1F7A72', '#D4931E', '#E05A2B'];
+    return fourPalette[Math.min(tierIndex, fourPalette.length - 1)];
+  }
+  const palette = ['#1F7A72', '#D4931E', '#E05A2B'];
+  return palette[Math.min(tierIndex, palette.length - 1)];
+}
+
+export function formatMonthsList(months: readonly number[]): string {
+  if (months.length === 12) {
+    return '1–12 月';
+  }
+  const sorted = [...months].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(start === prev ? `${start}月` : `${start}–${prev}月`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(start === prev ? `${start}月` : `${start}–${prev}月`);
+  return ranges.join('、');
+}
