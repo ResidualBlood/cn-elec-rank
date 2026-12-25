@@ -54,13 +54,105 @@ export function formatKwh(kwh: number): string {
   return Number(kwh.toFixed(1)).toString();
 }
 
+const REGION_CARD_SHORT_LABELS: Record<string, string> = {
+  'he-1': '标准',
+  'he-2': '减1.5分',
+  'nm-1': '蒙西',
+  'nm-2': '赤峰通辽',
+  'nm-3': '呼伦贝尔',
+  'nm-4': '兴安',
+  'gd-1': '广州等',
+  'gd-2': '梅州',
+  'gd-3': '佛山等',
+  'gd-4': '珠海等',
+  'gd-5': '中山等',
+  'gd-6': '惠州',
+  'gd-7': '阳江',
+  'gd-8': '深圳',
+  'gd-9': '潮汕等',
+  'sn-1': '陕西电网',
+  'sn-2': '榆林',
+  'xj-1': '全疆',
+  'xj-2': '克拉玛依',
+  'xj-3': '独山子',
+};
+
+export interface ParsedKwhInput {
+  draft: string;
+  kwh: number;
+}
+
+export function clampKwh(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(2000, Math.round(value)));
+}
+
+export function parseKwhInput(raw: string): ParsedKwhInput {
+  let sanitized = '';
+  let dotSeen = false;
+  for (const ch of raw) {
+    if (ch >= '0' && ch <= '9') {
+      sanitized += ch;
+    } else if (ch === '.' && !dotSeen) {
+      dotSeen = true;
+      sanitized += ch;
+    }
+  }
+
+  if (sanitized === '') {
+    return { draft: '', kwh: 0 };
+  }
+
+  if (sanitized === '.') {
+    return { draft: '0.', kwh: 0 };
+  }
+
+  let normalized = sanitized.replace(/^0+(?=\d)/, '');
+  if (normalized.startsWith('.')) {
+    normalized = `0${normalized}`;
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) {
+    return { draft: '', kwh: 0 };
+  }
+
+  if (parsed > 2000) {
+    return { draft: '2000', kwh: 2000 };
+  }
+
+  return {
+    draft: normalized,
+    kwh: clampKwh(parsed),
+  };
+}
+
 export function getRegionCompactLabel(region: RegionTariff): string {
   return REGION_COMPACT_LABELS[region.id] ?? region.shortName.replace(/[、，,]+$/, '');
 }
 
+export function getRegionCardShortLabel(region: RegionTariff): string {
+  return (
+    REGION_CARD_SHORT_LABELS[region.id] ??
+    region.shortName
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[、，,]+$/, '')
+  );
+}
+
 export function formatProvinceWithRegion(provinceName: string, region: RegionTariff): string {
   if (!region.isDefault) {
-    return `${provinceName}（${getRegionCompactLabel(region)}）`;
+    const label = getRegionCompactLabel(region).replace(/[（(]/g, '').replace(/[）)]/g, '');
+    return `${provinceName}（${label}）`;
+  }
+  return provinceName;
+}
+
+export function formatProvinceCardName(provinceName: string, region: RegionTariff): string {
+  if (!region.isDefault) {
+    return `${provinceName}·${getRegionCardShortLabel(region)}`;
   }
   return provinceName;
 }

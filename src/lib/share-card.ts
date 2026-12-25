@@ -1,9 +1,11 @@
 import {
   formatKwh,
   formatPrice,
+  formatProvinceCardName,
   formatProvinceWithRegion,
   formatYuan,
   getModeLabel,
+  getRegionCardShortLabel,
   getRegionCompactLabel,
   getTierColor,
 } from './format';
@@ -58,6 +60,39 @@ function fitSingleLineText(
     clipped = clipped.slice(0, -1);
   }
   return `${clipped}…`;
+}
+
+function fitFontSizeForSingleLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startSize: number,
+  minSize: number,
+  weight: number,
+): { size: number; text: string } {
+  for (let size = startSize; size >= minSize; size -= 1) {
+    ctx.font = `${weight} ${size}px ${FONT_FAMILY}`;
+    if (ctx.measureText(text).width <= maxWidth) {
+      return { size, text };
+    }
+  }
+  ctx.font = `${weight} ${minSize}px ${FONT_FAMILY}`;
+  return { size: minSize, text: fitSingleLineText(ctx, text, maxWidth) };
+}
+
+function fitPrefixWithFixedSuffix(
+  ctx: CanvasRenderingContext2D,
+  prefix: string,
+  suffix: string,
+  maxWidth: number,
+): string {
+  const full = `${prefix}${suffix}`;
+  if (ctx.measureText(full).width <= maxWidth) {
+    return full;
+  }
+  const suffixWidth = ctx.measureText(suffix).width;
+  const remainingWidth = Math.max(24, maxWidth - suffixWidth);
+  return `${fitSingleLineText(ctx, prefix, remainingWidth)}${suffix}`;
 }
 
 function wrapTextLines(
@@ -209,7 +244,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
 
   const regionText =
     selected.province.regions.length > 1
-      ? getRegionCompactLabel(selected.region)
+      ? getRegionCardShortLabel(selected.region)
       : selected.region.shortName;
 
   ctx.textAlign = 'left';
@@ -307,8 +342,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
 
   const diffFromTop = top.monthlyBill - selected.monthlyBill;
   const diffFromBottom = selected.monthlyBill - bottom.monthlyBill;
-  const topLabel = formatProvinceWithRegion(top.province.province, top.region);
-  const bottomLabel = formatProvinceWithRegion(bottom.province.province, bottom.region);
+  const topLabel = formatProvinceCardName(top.province.province, top.region);
+  const bottomLabel = formatProvinceCardName(bottom.province.province, bottom.region);
   let diffSummary: string;
   if (isAllTied) {
     diffSummary = `各省同为 ¥${formatYuan(selected.monthlyBill)}，暂无排名差异`;
@@ -324,12 +359,12 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   drawRoundedRect(ctx, padX + 36, diffPillY, contentW - 72, 44, 12);
   ctx.fillStyle = '#EDF1F5';
   ctx.fill();
-  ctx.font = `500 20px ${FONT_FAMILY}`;
+  const fittedDiff = fitFontSizeForSingleLine(ctx, diffSummary, contentW - 100, 20, 15, 500);
+  ctx.font = `500 ${fittedDiff.size}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#16202A';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const fittedDiffSummary = fitSingleLineText(ctx, diffSummary, contentW - 104);
-  ctx.fillText(fittedDiffSummary, CARD_WIDTH / 2, diffPillY + 22);
+  ctx.fillText(fittedDiff.text, CARD_WIDTH / 2, diffPillY + 22);
 
   const tierY = heroY + heroH + gap;
   const rowStepLegend = isCompact ? 34 : 38;
@@ -399,11 +434,11 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.font = `600 19px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#16202A';
     const rawText = `${seg.label} ${formatKwh(seg.kwh)}° × ${formatPrice(seg.price)} = ¥${formatYuan(seg.cost)}`;
-    const fittedText = fitSingleLineText(ctx, rawText, maxLegendTextW);
-    ctx.fillText(fittedText, sx + 22, sy);
+    const fittedLegend = fitFontSizeForSingleLine(ctx, rawText, maxLegendTextW, 19, 16, 600);
+    ctx.font = `600 ${fittedLegend.size}px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#16202A';
+    ctx.fillText(fittedLegend.text, sx + 22, sy);
   });
 
   const compY = tierY + tierH + gap;
@@ -451,15 +486,15 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     ctx.fillStyle = isMe ? '#E05A2B' : '#5A6570';
     ctx.fillText(`#${row.rank}`, padX + 36, ry + 6);
 
-    const baseName = formatProvinceWithRegion(row.province.province, row.region);
-    const rawRowLabel = isMe ? `${baseName}（你）` : baseName;
-    ctx.font = `${isMe ? '700' : '600'} 21px ${FONT_FAMILY}`;
+    const baseName = formatProvinceCardName(row.province.province, row.region);
+    const suffix = isMe ? '（你）' : '';
+    ctx.font = `${isMe ? '700' : '600'} 20px ${FONT_FAMILY}`;
     ctx.fillStyle = '#16202A';
-    const fittedRowLabel = fitSingleLineText(ctx, rawRowLabel, 224);
-    ctx.fillText(fittedRowLabel, padX + 98, ry + 6);
+    const fittedRowLabel = fitPrefixWithFixedSuffix(ctx, baseName, suffix, 246);
+    ctx.fillText(fittedRowLabel, padX + 94, ry + 6);
 
-    const trackX = padX + 336;
-    const trackW = 412;
+    const trackX = padX + 348;
+    const trackW = 400;
     const trackH = 18;
     drawRoundedRect(ctx, trackX, ry - 3, trackW, trackH, 9);
     ctx.fillStyle = '#EDF1F5';
@@ -501,10 +536,10 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.fillStyle = '#E05A2B';
   ctx.fillText(`数据看点 · ${insight.badge}`, padX + 34, insY + 36);
 
-  ctx.font = `700 24px ${FONT_FAMILY}`;
+  const fittedHeadline = fitFontSizeForSingleLine(ctx, insight.headline, contentW - 68, 24, 18, 700);
+  ctx.font = `700 ${fittedHeadline.size}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#16202A';
-  const headlineText = fitSingleLineText(ctx, insight.headline, contentW - 68);
-  ctx.fillText(headlineText, padX + 34, insY + 72);
+  ctx.fillText(fittedHeadline.text, padX + 34, insY + 72);
 
   ctx.font = `400 20px ${FONT_FAMILY}`;
   ctx.fillStyle = '#4A5560';

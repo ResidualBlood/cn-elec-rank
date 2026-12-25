@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TARIFF_DATASET } from './data';
+import { formatProvinceCardName, parseKwhInput } from './format';
 import { buildTextSummary } from './share-card';
 import {
   calcProvinceBill,
@@ -317,5 +318,48 @@ describe('CALC-SPEC regression assertions on verified official facts', () => {
       insight: insightsGd9[0],
     });
     expect(summaryGd9).toContain('广东（潮汕/揭阳/肇庆/云浮等）');
+  });
+
+  it('parses decimal kWh inputs cleanly without 10x amplification or leading zeros', () => {
+    expect(parseKwhInput('35.5')).toEqual({ draft: '35.5', kwh: 36 });
+    expect(parseKwhInput('300.5')).toEqual({ draft: '300.5', kwh: 301 });
+    expect(parseKwhInput('35.')).toEqual({ draft: '35.', kwh: 35 });
+    expect(parseKwhInput('')).toEqual({ draft: '', kwh: 0 });
+    expect(parseKwhInput('0250')).toEqual({ draft: '250', kwh: 250 });
+    expect(parseKwhInput('2500.4')).toEqual({ draft: '2000', kwh: 2000 });
+  });
+
+  it('preserves 0.376 official precision for Karamay urban district in xinjiang-flat insight', () => {
+    const regions = { XJ: 'xj-2', GD: 'gd-9' };
+    const ranked = rankProvinces(TARIFF_DATASET.provinces, 300, 'annual_avg', regions);
+    const insights = computeDynamicInsights(
+      TARIFF_DATASET.provinces,
+      ranked,
+      'XJ',
+      300,
+      'annual_avg',
+      regions,
+    );
+    const xjInsight = insights.find((item) => item.id === 'xinjiang-flat');
+    expect(xjInsight).toBeDefined();
+    expect(xjInsight!.headline).toContain('0.376');
+    expect(xjInsight!.headline).not.toContain('0.38');
+    expect(xjInsight!.headline).toContain('广东·潮汕等');
+  });
+
+  it('formats ultra-short non-nested card names for all multi-region provinces', () => {
+    const gd = TARIFF_DATASET.provinces.find((p) => p.code === 'GD')!;
+    const xj = TARIFF_DATASET.provinces.find((p) => p.code === 'XJ')!;
+    const nm = TARIFF_DATASET.provinces.find((p) => p.code === 'NM')!;
+    expect(formatProvinceCardName(gd.province, gd.regions.find((r) => r.id === 'gd-9')!)).toBe('广东·潮汕等');
+    expect(formatProvinceCardName(xj.province, xj.regions.find((r) => r.id === 'xj-3')!)).toBe('新疆·独山子');
+    expect(formatProvinceCardName(nm.province, nm.regions.find((r) => r.id === 'nm-3')!)).toBe('内蒙古·呼伦贝尔');
+    for (const prov of TARIFF_DATASET.provinces) {
+      for (const reg of prov.regions) {
+        const label = formatProvinceCardName(prov.province, reg);
+        expect(label).not.toContain('（');
+        expect(label).not.toContain('(');
+      }
+    }
   });
 });

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  clampKwh,
   formatKwh,
   formatPrice,
   getModeLabel,
   getRegionCompactLabel,
+  parseKwhInput,
 } from '../lib/format';
 import {
   calcThreePersonReferenceKwh,
@@ -51,23 +53,17 @@ export function ControlPanel({
       if (prev === '' && monthlyKwh === 0) {
         return '';
       }
+      if (prev !== '' && Number.isFinite(Number(prev)) && clampKwh(Number(prev)) === monthlyKwh) {
+        return prev;
+      }
       return String(monthlyKwh);
     });
   }, [monthlyKwh]);
 
   const handleNumericInput = (raw: string): void => {
-    const cleaned = raw.replace(/[^0-9]/g, '');
-    if (cleaned === '') {
-      setKwhDraft('');
-      onChangeKwh(0);
-      return;
-    }
-    const parsed = Number(cleaned);
-    if (Number.isFinite(parsed)) {
-      const clamped = Math.max(0, Math.min(2000, Math.round(parsed)));
-      setKwhDraft(String(clamped));
-      onChangeKwh(clamped);
-    }
+    const parsed = parseKwhInput(raw);
+    setKwhDraft(parsed.draft);
+    onChangeKwh(parsed.kwh);
   };
 
   const handleNumericBlur = (): void => {
@@ -199,7 +195,7 @@ export function ControlPanel({
               <input
                 id="kwh-input"
                 type="text"
-                inputMode="numeric"
+                inputMode="decimal"
                 value={kwhDraft}
                 onChange={(event) => handleNumericInput(event.target.value)}
                 onBlur={handleNumericBlur}

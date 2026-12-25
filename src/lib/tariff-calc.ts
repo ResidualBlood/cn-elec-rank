@@ -1,4 +1,8 @@
-import { formatKwh, formatProvinceWithRegion } from './format';
+import {
+  formatKwh,
+  formatPrice,
+  formatProvinceCardName,
+} from './format';
 
 export type BillingCycle = 'annual' | 'monthly' | 'seasonal_monthly' | 'flat';
 
@@ -577,8 +581,8 @@ export function computeDynamicInsights(
     const top400 = rank400[0];
     const second400 = rank400[1];
     if (sh200 && sh200.rank === 1 && sh400 && sh400.rank > 1 && top400 && second400) {
-      const top400Name = formatProvinceWithRegion(top400.province.province, top400.region);
-      const second400Name = formatProvinceWithRegion(second400.province.province, second400.region);
+      const top400Name = formatProvinceCardName(top400.province.province, top400.region);
+      const second400Name = formatProvinceCardName(second400.province.province, second400.region);
       candidates.push({
         id: 'low-kwh-reversal',
         badge: '高电量反超',
@@ -593,7 +597,7 @@ export function computeDynamicInsights(
     const shNow = ranked.find((r) => r.province.code === 'SH');
     const topNow = ranked[0];
     const topNowName = topNow
-      ? formatProvinceWithRegion(topNow.province.province, topNow.region)
+      ? formatProvinceCardName(topNow.province.province, topNow.region)
       : '海南';
     candidates.push({
       id: 'high-kwh-qinghai-beijing',
@@ -636,12 +640,12 @@ export function computeDynamicInsights(
     const xj = ranked.find((r) => r.province.code === 'XJ');
     if (xj && monthlyKwh > 0 && top.monthlyBill - xj.monthlyBill > 1e-6) {
       const diff = top.monthlyBill - xj.monthlyBill;
-      const topName = formatProvinceWithRegion(top.province.province, top.region);
-      const xjName = formatProvinceWithRegion(xj.province.province, xj.region);
+      const topName = formatProvinceCardName(top.province.province, top.region);
+      const xjName = formatProvinceCardName(xj.province.province, xj.region);
       candidates.push({
         id: 'xinjiang-flat',
         badge: '无阶梯一口价',
-        headline: `${xjName} ${xj.avgPrice.toFixed(2)} 元/度无阶梯，本月比 ${topName} 省 ${diff.toFixed(2)} 元`,
+        headline: `${xjName} ${formatPrice(xj.avgPrice)} 元/度无阶梯，本月比${topName}省 ${diff.toFixed(2)} 元`,
         detail: `全国唯一不设阶梯加价的省份，无论用多少度均按固定单价计费（全疆 0.39 元/度，克拉玛依独山子低至 0.37 元/度），电量越高优势越明显。`,
         action:
           selectedProvinceCode !== 'XJ'
