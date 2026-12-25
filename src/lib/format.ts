@@ -181,17 +181,17 @@ export function getModeShortLabel(mode: CalculationMode): string {
 
 export function getTierColor(tierIndex: number, isReverseTier: boolean, isFlat: boolean, totalTiers: number): string {
   if (isFlat) {
-    return '#1F7A72';
+    return '#2A8C82';
   }
   if (isReverseTier) {
-    const reversePalette = ['#1F7A72', '#2E968C', '#4AB3A8'];
+    const reversePalette = ['#2A8C82', '#3DA196', '#5EB8AE'];
     return reversePalette[Math.min(tierIndex, reversePalette.length - 1)];
   }
   if (totalTiers === 4) {
-    const fourPalette = ['#2E9E8F', '#1F7A72', '#D4931E', '#E05A2B'];
+    const fourPalette = ['#42A69B', '#2A8C82', '#D99B26', '#C84B31'];
     return fourPalette[Math.min(tierIndex, fourPalette.length - 1)];
   }
-  const palette = ['#1F7A72', '#D4931E', '#E05A2B'];
+  const palette = ['#2A8C82', '#D99B26', '#C84B31'];
   return palette[Math.min(tierIndex, palette.length - 1)];
 }
 

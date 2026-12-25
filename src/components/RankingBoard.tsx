@@ -23,7 +23,7 @@ const FILTERS: Array<{ id: FilterType; label: string }> = [
   { id: 'all', label: '全部 31 省' },
   { id: 'annual', label: '按年累计' },
   { id: 'seasonal_monthly', label: '分季按月' },
-  { id: 'multi_region', label: '多价区' },
+  { id: 'multi_region', label: '省内多价区' },
   { id: 'flat', label: '无阶梯一口价' },
 ];
 
@@ -78,146 +78,162 @@ export function RankingBoard({
   };
 
   return (
-    <section className="card ranking-card" aria-label="31 省实时电费排名榜">
-      <div className="ranking-header">
-        <div>
-          <h2 className="section-title">31 省实时电费排名榜</h2>
-          <p className="section-sub tnum">
-            {getModeLabel(mode)} · 月用电 {formatKwh(monthlyKwh)} 度 · 从贵到省排序 · 点击任意省份查看官方来源与细则
-          </p>
+    <section className="ranking-section" id="ranking" aria-label="31 省完整排榜">
+      <div className="editorial-container">
+        <div className="ranking-top-head">
+          <div>
+            <p className="editorial-kicker">
+              31 省完整排榜 · {getModeLabel(mode)} · 点击任意省份查官方来源
+            </p>
+            <h2 className="ranking-serif-title">
+              在 <span className="ranking-kwh-accent tnum">{formatKwh(monthlyKwh)}</span>{' '}
+              度/月下，全国电价阶梯一览
+            </h2>
+          </div>
+
+          <div className="ranking-legend" aria-hidden="true">
+            <span className="ranking-legend-item">
+              <i className="ranking-dot" style={{ backgroundColor: '#2A8C82' }} />
+              一档 / 倒阶梯 / 一口价
+            </span>
+            <span className="ranking-legend-item">
+              <i className="ranking-dot" style={{ backgroundColor: '#D99B26' }} />
+              二档
+            </span>
+            <span className="ranking-legend-item">
+              <i className="ranking-dot" style={{ backgroundColor: '#C84B31' }} />
+              三档
+            </span>
+          </div>
         </div>
-        <button type="button" className="locate-btn" onClick={handleLocateMine}>
-          定位到我的省份
-        </button>
-      </div>
 
-      <div className="filter-bar" role="group" aria-label="按计费机制筛选">
-        {FILTERS.map((opt) => (
+        <div className="ranking-toolbar">
+          <div className="ranking-filter-group" role="group" aria-label="按计费机制筛选">
+            {FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`editorial-pill${filter === opt.id ? ' editorial-pill-active' : ''}`}
+                onClick={() => setFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
-            key={opt.id}
             type="button"
-            className={`filter-pill${filter === opt.id ? ' filter-pill-active' : ''}`}
-            onClick={() => setFilter(opt.id)}
+            className="editorial-pill locate-pill"
+            onClick={handleLocateMine}
           >
-            {opt.label}
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.4" />
+              <path
+                d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>定位到我</span>
           </button>
-        ))}
-        <span className="filter-count tnum">显示 {visibleRows.length} / 31 省</span>
-      </div>
+        </div>
 
-      <div className="ranking-legend" aria-hidden="true">
-        <span className="legend-item">
-          <i className="legend-swatch" style={{ backgroundColor: '#1F7A72' }} />
-          一档 / 倒阶梯 / 一口价
-        </span>
-        <span className="legend-item">
-          <i className="legend-swatch" style={{ backgroundColor: '#D4931E' }} />
-          二档
-        </span>
-        <span className="legend-item">
-          <i className="legend-swatch" style={{ backgroundColor: '#E05A2B' }} />
-          三档高价
-        </span>
-      </div>
+        <div className="ranking-gallery-list" data-testid="ranking-list">
+          {visibleRows.map((item) => {
+            const isSelected = item.province.code === selectedProvinceCode;
+            const totalWidthPct =
+              item.monthlyBill > 0 ? Math.max(3, (item.monthlyBill / maxBill) * 100) : 0;
+            const activeSegs = item.breakdown.filter((seg) => seg.kwh > 1e-6);
+            const showRegionBadge =
+              item.province.regions.length > 1 && (!item.region.isDefault || isSelected);
 
-      <div className="ranking-list" data-testid="ranking-list">
-        {visibleRows.map((item) => {
-          const isSelected = item.province.code === selectedProvinceCode;
-          const totalWidthPct =
-            item.monthlyBill > 0 ? Math.max(2, (item.monthlyBill / maxBill) * 100) : 0;
-          const activeSegs = item.breakdown.filter((seg) => seg.kwh > 1e-6);
-          const showRegionBadge =
-            item.province.regions.length > 1 && (!item.region.isDefault || isSelected);
-
-          return (
-            <button
-              key={item.province.code}
-              ref={(node) => {
-                rowRefs.current[item.province.code] = node;
-              }}
-              type="button"
-              data-testid={`rank-row-${item.province.code}`}
-              data-province-code={item.province.code}
-              data-rank={item.rank}
-              className={`rank-row${isSelected ? ' rank-row-selected' : ''}`}
-              onClick={() => onOpenProvinceDetail(item.province.code)}
-            >
-              <div className="rank-col-num tnum">
-                <span
-                  className={`rank-badge${
-                    item.rank <= 3
-                      ? ' rank-badge-high'
-                      : item.rank >= 29
-                        ? ' rank-badge-low'
-                        : ''
-                  }`}
-                >
-                  #{item.rank}
-                </span>
-              </div>
-
-              <div className="rank-col-main">
-                <div className="rank-name-line">
-                  <span className="rank-province-name">{item.province.province}</span>
-                  {isSelected && <span className="me-pill">你</span>}
-                  {showRegionBadge && (
-                    <span className="subregion-pill">{getRegionCompactLabel(item.region)}</span>
-                  )}
-                  <div className="rank-tags">
-                    {item.province.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className={`mech-tag${
-                          tag === '丰水期倒阶梯' || tag === '无阶梯一口价'
-                            ? ' mech-tag-teal'
-                            : tag === '四段制'
-                              ? ' mech-tag-amber'
-                              : ''
-                        }`}
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                    {item.isAnnualProrated && (
-                      <span className="mech-tag mech-tag-muted">按年累计，折算月均</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="rank-bar-outer">
-                  <div
-                    className="rank-bar-fill"
-                    style={{ width: `${totalWidthPct}%` }}
-                  >
-                    {monthlyKwh > 0 &&
-                      activeSegs.map((seg) => (
+            return (
+              <button
+                key={item.province.code}
+                ref={(node) => {
+                  rowRefs.current[item.province.code] = node;
+                }}
+                type="button"
+                data-testid={`rank-row-${item.province.code}`}
+                data-province-code={item.province.code}
+                data-rank={item.rank}
+                className={`gallery-rank-row${isSelected ? ' gallery-rank-row-selected' : ''}`}
+                onClick={() => onOpenProvinceDetail(item.province.code)}
+              >
+                <div className="gallery-col-identity">
+                  <span className="gallery-rank-num tnum">
+                    {String(item.rank).padStart(2, '0')}
+                  </span>
+                  <div className="gallery-name-wrap">
+                    <div className="gallery-name-line">
+                      <span className="gallery-prov-name">{item.province.province}</span>
+                      {isSelected && <span className="gallery-me-tag">你</span>}
+                      {showRegionBadge && (
+                        <span className="gallery-region-tag">
+                          {getRegionCompactLabel(item.region)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="gallery-mech-line">
+                      {item.province.tags.map((tag) => (
                         <span
-                          key={seg.key}
-                          className="rank-bar-seg"
-                          style={{
-                            width: `${(seg.kwh / monthlyKwh) * 100}%`,
-                            backgroundColor: getTierColor(
-                              seg.tierIndex,
-                              seg.isReverseTier,
-                              seg.isFlat,
-                              seg.totalTiers,
-                            ),
-                          }}
-                        />
+                          key={tag}
+                          className={`gallery-mech-tag${
+                            tag === '丰水期倒阶梯' || tag === '无阶梯一口价'
+                              ? ' gallery-mech-tag-jade'
+                              : ''
+                          }`}
+                        >
+                          {tag}
+                        </span>
                       ))}
+                      {item.isAnnualProrated && (
+                        <span className="gallery-mech-tag">按年累计，折算月均</span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="rank-col-price tnum">
-                <span className="rank-bill" data-testid={`rank-bill-${item.province.code}`}>
-                  ¥{formatYuan(item.monthlyBill)}
-                </span>
-                <span className="rank-avg">{formatPrice(item.avgPrice)} 元/度</span>
-              </div>
-            </button>
-          );
-        })}
+                <div className="gallery-col-bar" aria-hidden="true">
+                  <div className="gallery-bar-track">
+                    <div
+                      className="gallery-bar-fill"
+                      style={{ width: `${totalWidthPct}%` }}
+                    >
+                      {monthlyKwh > 0 &&
+                        activeSegs.map((seg) => (
+                          <span
+                            key={seg.key}
+                            className="gallery-bar-seg"
+                            style={{
+                              width: `${(seg.kwh / monthlyKwh) * 100}%`,
+                              backgroundColor: getTierColor(
+                                seg.tierIndex,
+                                seg.isReverseTier,
+                                seg.isFlat,
+                                seg.totalTiers,
+                              ),
+                            }}
+                          />
+                        ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="gallery-col-price tnum">
+                  <span
+                    className="gallery-bill-val"
+                    data-testid={`rank-bill-${item.province.code}`}
+                  >
+                    ¥{formatYuan(item.monthlyBill)}
+                  </span>
+                  <span className="gallery-avg-val">{formatPrice(item.avgPrice)} 元/度</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

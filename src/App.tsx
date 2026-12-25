@@ -1,19 +1,34 @@
 import { useMemo, useState } from 'react';
-import { ControlPanel } from './components/ControlPanel';
+import { EditorialStatement } from './components/EditorialStatement';
 import { MethodologySection } from './components/MethodologySection';
 import { ProvinceDrawer } from './components/ProvinceDrawer';
+import { ProvincePickerModal } from './components/ProvincePickerModal';
 import { RankingBoard } from './components/RankingBoard';
-import { ResultSummary } from './components/ResultSummary';
 import { ShareCardModal } from './components/ShareCardModal';
+import { TariffCurveStage } from './components/TariffCurveStage';
 import { TARIFF_DATASET } from './lib/data';
-import { formatKwh, getModeLabel } from './lib/format';
 import {
+  formatKwh,
+  formatPrice,
+  formatProvinceWithRegion,
+  getRegionCompactLabel,
+} from './lib/format';
+import {
+  calcThreePersonReferenceKwh,
   computeDynamicInsights,
   rankProvinces,
   resolveRegion,
   type CalculationMode,
   type InsightAction,
 } from './lib/tariff-calc';
+
+const QUICK_PROVINCES = ['BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
+const QUICK_KWH = [150, 240, 300, 400, 600];
+const SEASON_OPTIONS: Array<{ value: CalculationMode; label: string }> = [
+  { value: 'annual_avg', label: '全年均摊' },
+  { value: 'summer_jul', label: '7月夏季' },
+  { value: 'winter_jan', label: '1月冬季' },
+];
 
 export function App() {
   const provinces = TARIFF_DATASET.provinces;
@@ -22,7 +37,9 @@ export function App() {
   const [monthlyKwh, setMonthlyKwh] = useState<number>(300);
   const [mode, setMode] = useState<CalculationMode>('annual_avg');
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState<boolean>(false);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
 
   const ranked = useMemo(
     () => rankProvinces(provinces, monthlyKwh, mode, selectedRegions),
@@ -90,63 +107,231 @@ export function App() {
     }
   };
 
+  const handleExpandSourcesAndScroll = (): void => {
+    setSourcesExpanded(true);
+    window.setTimeout(() => {
+      document.getElementById('source-index')?.scrollIntoView({ behavior: 'smooth' });
+    }, 40);
+  };
+
   const topProvince = ranked[0];
   const bottomProvince = ranked[ranked.length - 1];
+  const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
+  const moreExpensiveCount = ranked.filter((item) => item.rank < selectedResult.rank).length;
+  const selectedDisplayName = formatProvinceWithRegion(
+    selectedResult.province.province,
+    selectedResult.region,
+  );
+  const ref3PersonKwh = calcThreePersonReferenceKwh(selectedProvince.yearbookPerCapita2023);
+  const leadInsight = insights[0];
 
   return (
-    <div className="page-shell">
-      <div className="top-accent-bar" aria-hidden="true">
-        <span className="accent-orange" />
-        <span className="accent-teal" />
-      </div>
-
-      <header className="masthead">
-        <div className="masthead-inner">
-          <div className="masthead-left">
-            <div className="masthead-badge-row">
-              <span className="issue-badge">2026-12 官方文件核验</span>
-              <span className="issue-meta">31 省（自治区、直辖市）实时阶梯电价引擎</span>
-            </div>
-            <h1 className="masthead-title">中国 31 省居民电费实时排名</h1>
-            <p className="masthead-subtitle">
-              2026-12 官方文件核验 · 不满 1kV 一户一表基础阶梯价（非峰谷）
-            </p>
+    <div className="editorial-page">
+      <header className="editorial-nav-bar">
+        <nav className="editorial-container editorial-nav-inner" aria-label="主导航">
+          <a className="editorial-brand" href="#curve">
+            <span className="brand-vermilion-dot" aria-hidden="true" />
+            <span className="brand-title">中国 31 省电价观察</span>
+          </a>
+          <div className="editorial-nav-links">
+            <a href="#curve">折线</a>
+            <a href="#ranking">31 省榜</a>
+            <a href="#methodology">口径与来源</a>
           </div>
-
-          <div className="masthead-meter tnum" aria-hidden="true">
-            <div className="meter-cell">
-              <span className="meter-k">当前电量</span>
-              <strong className="meter-v">{formatKwh(monthlyKwh)} kWh</strong>
-            </div>
-            <div className="meter-divider" />
-            <div className="meter-cell">
-              <span className="meter-k">当前口径</span>
-              <strong className="meter-v">{getModeLabel(mode)}</strong>
-            </div>
-          </div>
-        </div>
+        </nav>
       </header>
 
-      <main className="main-container">
-        <ControlPanel
-          provinces={provinces}
-          selectedProvince={selectedProvince}
-          selectedRegionId={selectedRegionId}
-          monthlyKwh={monthlyKwh}
-          mode={mode}
-          onSelectProvince={setSelectedProvinceCode}
-          onSelectRegion={handleSelectRegion}
-          onChangeKwh={setMonthlyKwh}
-          onChangeMode={setMode}
-        />
+      <main>
+        <section className="hero-stage-section" id="curve" aria-label="31 省电价折线互动舞台">
+          <div className="editorial-container">
+            <div className="hero-editorial-head">
+              <p className="editorial-kicker">
+                2026 年 12 月 · 31 省发改委与电网官方文件核验
+              </p>
+              <h1 className="hero-display-title">
+                同样一度电，
+                <br />
+                在 31 个省走出 31 条折线
+              </h1>
+            </div>
 
-        <ResultSummary
+            <TariffCurveStage
+              provinces={provinces}
+              selectedRegions={selectedRegions}
+              selectedResult={selectedResult}
+              ranked={ranked}
+              monthlyKwh={monthlyKwh}
+              mode={mode}
+              onChangeKwh={setMonthlyKwh}
+              onSelectProvince={setSelectedProvinceCode}
+            />
+
+            <div className="hero-controls-strip">
+              <div className="hero-controls-left">
+                <p className="hero-live-sentence" data-testid="hero-live-sentence">
+                  {isAllTied ? (
+                    <>
+                      每月 <span className="hero-live-num tnum">0</span> 度电，31 省同为{' '}
+                      <span className="hero-live-num tnum">¥0.00</span>，暂无排名差异。
+                    </>
+                  ) : (
+                    <>
+                      每月用{' '}
+                      <span className="hero-live-num tnum">{formatKwh(monthlyKwh)}</span>{' '}
+                      度电，今天 31 个省里，有{' '}
+                      <span className="hero-live-num tnum">{moreExpensiveCount}</span> 个省比
+                      <span className="hero-live-prov">{selectedDisplayName}</span>更贵。
+                    </>
+                  )}
+                </p>
+
+                <div className="hero-province-bar">
+                  <button
+                    type="button"
+                    className="ink-province-btn"
+                    data-testid="open-province-picker-btn"
+                    onClick={() => setPickerOpen(true)}
+                  >
+                    <span className="ink-btn-muted">选你的省份</span>
+                    <span className="ink-btn-name">{selectedProvince.province}</span>
+                    <span className="ink-btn-swap">换</span>
+                  </button>
+
+                  <div className="quick-prov-pills" aria-label="常用省份快选">
+                    {QUICK_PROVINCES.map((code) => {
+                      const prov = provinces.find((item) => item.code === code);
+                      if (!prov) {
+                        return null;
+                      }
+                      const active = prov.code === selectedProvince.code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          data-quick-province={code}
+                          className={`editorial-pill${active ? ' editorial-pill-active' : ''}`}
+                          onClick={() => setSelectedProvinceCode(code)}
+                        >
+                          {prov.province}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {selectedProvince.regions.length > 1 && (
+                  <div className="hero-subregion-bar" data-testid="region-switcher">
+                    <span className="subregion-bar-label">
+                      省内价区（{selectedProvince.province} {selectedProvince.regions.length} 档）：
+                    </span>
+                    <div className="subregion-pill-list">
+                      {selectedProvince.regions.map((region) => {
+                        const basePrice = region.seasons[0].tiers[0].price;
+                        const active = region.id === selectedRegionId;
+                        return (
+                          <button
+                            key={region.id}
+                            type="button"
+                            data-region-id={region.id}
+                            className={`subregion-pill-btn${active ? ' subregion-pill-btn-active' : ''}`}
+                            onClick={() => handleSelectRegion(selectedProvince.code, region.id)}
+                            title={region.regionName}
+                          >
+                            <span>{getRegionCompactLabel(region)}</span>
+                            <span className="subregion-pill-price tnum">
+                              {formatPrice(basePrice)}元
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="hero-controls-right">
+                {leadInsight && (
+                  <div className="hero-observation-line">
+                    {leadInsight.action ? (
+                      <button
+                        type="button"
+                        className="hero-observation-btn"
+                        data-testid="hero-insight-btn"
+                        onClick={() => handleApplyInsightAction(leadInsight.action!)}
+                      >
+                        <span className="hero-observation-text">{leadInsight.headline}</span>
+                        <span className="hero-observation-arrow">
+                          {leadInsight.action.label} →
+                        </span>
+                      </button>
+                    ) : (
+                      <p className="hero-observation-static">{leadInsight.headline}</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="hero-mode-ref-row">
+                  <div className="season-pill-track" role="tablist" aria-label="季节口径">
+                    {SEASON_OPTIONS.map((opt) => {
+                      const active = opt.value === mode;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-hero-mode={opt.value}
+                          className={`season-pill-btn${active ? ' season-pill-btn-active' : ''}`}
+                          onClick={() => setMode(opt.value)}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="editorial-pill per-capita-pill tnum"
+                    data-testid="per-capita-ref-btn"
+                    onClick={() => setMonthlyKwh(ref3PersonKwh)}
+                    title={`据《中国电力统计年鉴 2024》表 3-6：2023 年${selectedProvince.province}人均生活用电 ${selectedProvince.yearbookPerCapita2023} 度/年，按 ×3 折合月度约 ${ref3PersonKwh} 度（仅作人均参考，不做家庭排名）`}
+                  >
+                    带入本省 2023 人均×3 参考 (约 {ref3PersonKwh}°)
+                  </button>
+                </div>
+
+                <div className="hero-kwh-presets" aria-label="快捷电量刻度">
+                  <span className="kwh-presets-label">快捷刻度</span>
+                  {QUICK_KWH.map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      data-kwh-preset={val}
+                      className={`kwh-preset-pill tnum${monthlyKwh === val ? ' kwh-preset-pill-active' : ''}`}
+                      onClick={() => setMonthlyKwh(val)}
+                    >
+                      {val}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <EditorialStatement
+          provinces={provinces}
+          selectedRegions={selectedRegions}
           selected={selectedResult}
           topProvince={topProvince}
           bottomProvince={bottomProvince}
           monthlyKwh={monthlyKwh}
           mode={mode}
           insights={insights}
+          onChangeKwh={setMonthlyKwh}
+          onChangeMode={setMode}
+          onOpenProvincePicker={() => setPickerOpen(true)}
           onOpenShareCard={() => setShareModalOpen(true)}
           onOpenProvinceDetail={setDrawerProvinceCode}
           onApplyInsightAction={handleApplyInsightAction}
@@ -162,9 +347,20 @@ export function App() {
 
         <MethodologySection
           dataset={TARIFF_DATASET}
+          sourcesExpanded={sourcesExpanded}
+          onToggleSources={() => setSourcesExpanded((prev) => !prev)}
+          onExpandSourcesAndScroll={handleExpandSourcesAndScroll}
           onOpenProvinceDetail={setDrawerProvinceCode}
         />
       </main>
+
+      <ProvincePickerModal
+        open={pickerOpen}
+        provinces={provinces}
+        selectedProvinceCode={selectedProvince.code}
+        onSelect={setSelectedProvinceCode}
+        onClose={() => setPickerOpen(false)}
+      />
 
       <ProvinceDrawer
         item={drawerItem}

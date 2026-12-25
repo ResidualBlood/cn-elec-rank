@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import {
+  buildCurveDataset,
+  computeCurveXMax,
+  resolveCalloutLayout,
+} from './curve-data';
 import { TARIFF_DATASET } from './data';
 import { formatProvinceCardName, parseKwhInput } from './format';
 import { buildTextSummary } from './share-card';
@@ -361,5 +366,74 @@ describe('CALC-SPEC regression assertions on verified official facts', () => {
         expect(label).not.toContain('(');
       }
     }
+  });
+});
+
+describe('curve-data sampling and callout anti-overlap', () => {
+  it('samples all 31 provinces accurately and adapts X axis smoothly above 800 kWh', () => {
+    expect(computeCurveXMax(0)).toBe(800);
+    expect(computeCurveXMax(300)).toBe(800);
+    expect(computeCurveXMax(800)).toBe(800);
+    expect(computeCurveXMax(850)).toBe(900);
+    expect(computeCurveXMax(1250)).toBe(1300);
+    expect(computeCurveXMax(2000)).toBe(2000);
+
+    const ds = buildCurveDataset(TARIFF_DATASET.provinces, 'annual_avg', {}, 800, false);
+    expect(ds.series).toHaveLength(31);
+    expect(ds.xMax).toBe(800);
+    expect(ds.yMin).toBeLessThanOrEqual(0.35);
+    expect(ds.yMax).toBeGreaterThanOrEqual(0.8);
+
+    const xj = ds.series.find((s) => s.province.code === 'XJ')!;
+    expect(xj.points.every((pt) => Math.abs(pt.avgPrice - 0.39) < 1e-9)).toBe(true);
+
+    const qh = ds.series.find((s) => s.province.code === 'QH')!;
+    const bj = ds.series.find((s) => s.province.code === 'BJ')!;
+    const qh400 = qh.points.find((pt) => pt.kwh === 400)!;
+    const bj400 = bj.points.find((pt) => pt.kwh === 400)!;
+    expect(qh400.avgPrice).toBeGreaterThan(bj400.avgPrice);
+
+    const dsExpanded = buildCurveDataset(
+      TARIFF_DATASET.provinces,
+      'annual_avg',
+      { GD: 'gd-9' },
+      computeCurveXMax(2000),
+      false,
+    );
+    expect(dsExpanded.xMax).toBe(2000);
+    const gd = dsExpanded.series.find((s) => s.province.code === 'GD')!;
+    expect(gd.region.id).toBe('gd-9');
+    expect(gd.points[gd.points.length - 1].kwh).toBe(2000);
+    for (let i = 1; i < dsExpanded.yTicks.length; i += 1) {
+      expect(dsExpanded.yTicks[i] - dsExpanded.yTicks[i - 1]).toBeGreaterThanOrEqual(0.149);
+    }
+  });
+
+  it('captures Tibet summer_jul downward reverse-tier curve and resolves overlapping right callouts', () => {
+    const dsSummer = buildCurveDataset(TARIFF_DATASET.provinces, 'summer_jul', {}, 800, false);
+    const xz = dsSummer.series.find((s) => s.province.code === 'XZ')!;
+    const p100 = xz.points.find((pt) => pt.kwh === 100)!;
+    const p400 = xz.points.find((pt) => pt.kwh === 400)!;
+    const p800 = xz.points.find((pt) => pt.kwh === 800)!;
+    expect(p100.avgPrice).toBeCloseTo(0.49, 6);
+    expect(p400.avgPrice).toBeCloseTo(159.25 / 400, 6);
+    expect(p800.avgPrice).toBeLessThan(p400.avgPrice);
+
+    const laidOut = resolveCalloutLayout(
+      [
+        { provinceCode: 'A', label: 'A', avgPrice: 0.78, rawY: 50, isSelected: false, tone: 'high' },
+        { provinceCode: 'B', label: 'B', avgPrice: 0.77, rawY: 54, isSelected: true, tone: 'selected' },
+        { provinceCode: 'C', label: 'C', avgPrice: 0.76, rawY: 58, isSelected: false, tone: 'neutral' },
+        { provinceCode: 'D', label: 'D', avgPrice: 0.39, rawY: 295, isSelected: false, tone: 'low' },
+      ],
+      40,
+      300,
+      19,
+    );
+    for (let i = 1; i < laidOut.length; i += 1) {
+      expect(laidOut[i].y - laidOut[i - 1].y).toBeGreaterThanOrEqual(19 - 1e-6);
+    }
+    expect(laidOut[0].y).toBeGreaterThanOrEqual(40);
+    expect(laidOut[laidOut.length - 1].y).toBeLessThanOrEqual(300);
   });
 });

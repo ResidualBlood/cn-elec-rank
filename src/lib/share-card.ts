@@ -1,3 +1,4 @@
+import { buildCurveDataset, computeCurveXMax } from './curve-data';
 import {
   formatKwh,
   formatPrice,
@@ -26,8 +27,12 @@ export interface ShareCardPayload {
 const CARD_WIDTH = 1080;
 const CARD_HEIGHT = 1440;
 const TIE_EPSILON = 1e-9;
-const FONT_FAMILY =
-  '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif';
+const SANS_FONT =
+  '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif';
+const SERIF_FONT =
+  '"Noto Serif SC", "Songti SC", "STSong", "SimSun", "Source Han Serif SC", Georgia, serif';
+const MONO_FONT =
+  '"JetBrains Mono", "PingFang SC", "Noto Sans SC", ui-monospace, Menlo, Consolas, monospace';
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -69,14 +74,15 @@ function fitFontSizeForSingleLine(
   startSize: number,
   minSize: number,
   weight: number,
+  family: string = SANS_FONT,
 ): { size: number; text: string } {
   for (let size = startSize; size >= minSize; size -= 1) {
-    ctx.font = `${weight} ${size}px ${FONT_FAMILY}`;
+    ctx.font = `${weight} ${size}px ${family}`;
     if (ctx.measureText(text).width <= maxWidth) {
       return { size, text };
     }
   }
-  ctx.font = `${weight} ${minSize}px ${FONT_FAMILY}`;
+  ctx.font = `${weight} ${minSize}px ${family}`;
   return { size: minSize, text: fitSingleLineText(ctx, text, maxWidth) };
 }
 
@@ -101,7 +107,17 @@ function wrapTextLines(
   maxWidth: number,
   maxLines: number,
 ): string[] {
-  const tokens = text.match(/[0-9A-Za-z.%–-]+|./g) ?? [];
+  const rawTokens = text.match(/[0-9A-Za-z.%–-]+|./g) ?? [];
+  const tokens: string[] = [];
+  const noLineStart = /^[。，、；：！？）》】.,;:!?)]$/;
+  for (const tk of rawTokens) {
+    if (noLineStart.test(tk) && tokens.length > 0) {
+      tokens[tokens.length - 1] += tk;
+    } else {
+      tokens.push(tk);
+    }
+  }
+
   const lines: string[] = [];
   let current = '';
 
@@ -173,7 +189,7 @@ export function buildTextSummary(payload: ShareCardPayload): string {
     : `同电量最贵：${formatProvinceWithRegion(top.province.province, top.region)} ¥${formatYuan(top.monthlyBill)}｜最省：${formatProvinceWithRegion(bottom.province.province, bottom.region)} ¥${formatYuan(bottom.monthlyBill)}`;
 
   return [
-    `【中国 31 省居民电费实时排名】`,
+    `【中国 31 省电价观察】`,
     `${selected.province.province}${regionSuffix} · ${getModeLabel(mode)} · 月用电 ${formatKwh(monthlyKwh)} 度`,
     isAllTied
       ? `预计月电费：¥${formatYuan(selected.monthlyBill)}（各省并列第 1，暂无排名差异）`
@@ -205,121 +221,125 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   const visibleSegments = activeSegments.length > 0 ? activeSegments : selected.breakdown.slice(0, 3);
   const cols = 2;
   const legendRows = Math.ceil(Math.min(visibleSegments.length, 6) / cols);
-
   const isCompact = legendRows >= 3;
-  const gap = isCompact ? 22 : legendRows === 2 ? 26 : 30;
-  const heroY = isCompact ? 116 : legendRows === 2 ? 122 : 128;
-  const heroH = isCompact ? 392 : legendRows === 2 ? 402 : 408;
 
-  ctx.fillStyle = '#F6F4EF';
+  ctx.fillStyle = '#FAF8F4';
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-  ctx.fillStyle = '#E05A2B';
-  ctx.fillRect(0, 0, Math.round(CARD_WIDTH * 0.64), 10);
-  ctx.fillStyle = '#1F7A72';
-  ctx.fillRect(Math.round(CARD_WIDTH * 0.64), 0, CARD_WIDTH - Math.round(CARD_WIDTH * 0.64), 10);
+  ctx.fillStyle = '#C84B31';
+  ctx.fillRect(0, 0, Math.round(CARD_WIDTH * 0.65), 8);
+  ctx.fillStyle = '#2A8C82';
+  ctx.fillRect(Math.round(CARD_WIDTH * 0.65), 0, CARD_WIDTH - Math.round(CARD_WIDTH * 0.65), 8);
 
-  const headerY = isCompact ? 42 : 48;
-  drawRoundedRect(ctx, padX, headerY, 396, 50, 25);
-  ctx.fillStyle = '#16202A';
+  const headerY = 46;
+  ctx.beginPath();
+  ctx.arc(padX + 7, headerY, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#C84B31';
   ctx.fill();
 
-  ctx.font = `700 24px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText('中国 31 省居民电费实时排名', padX + 26, headerY + 25);
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 24px ${SERIF_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText('中国 31 省电价观察', padX + 24, headerY);
 
-  ctx.font = `500 22px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
   ctx.textAlign = 'right';
-  ctx.fillText('2026-12 官方文件核验', CARD_WIDTH - padX, headerY + 25);
+  ctx.font = `500 20px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText('2026-12 官方文件核验', CARD_WIDTH - padX, headerY);
 
-  drawRoundedRect(ctx, padX, heroY, contentW, heroH, 24);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.strokeStyle = '#E3DFD6';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  const regionText =
-    selected.province.regions.length > 1
-      ? getRegionCardShortLabel(selected.region)
-      : selected.region.shortName;
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = `700 40px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.fillText(selected.province.province, padX + 36, heroY + 66);
-
-  const provWidth = ctx.measureText(selected.province.province).width;
-  const modePillText = `${getModeLabel(mode)} · ${formatKwh(monthlyKwh)} 度/月`;
-  ctx.font = `600 22px ${FONT_FAMILY}`;
-  const modePillW = ctx.measureText(modePillText).width + 38;
-  const maxRegionW = Math.max(120, contentW - 72 - provWidth - modePillW - 36);
-
-  ctx.font = `500 23px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
-  const clippedRegion = fitSingleLineText(ctx, `· ${regionText}`, maxRegionW);
-  ctx.fillText(clippedRegion, padX + 46 + provWidth, heroY + 64);
-
-  drawRoundedRect(ctx, CARD_WIDTH - padX - 36 - modePillW, heroY + 32, modePillW, 44, 22);
-  ctx.fillStyle = '#EDF1F5';
-  ctx.fill();
-  ctx.font = `600 22px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(modePillText, CARD_WIDTH - padX - 36 - modePillW / 2, heroY + 54);
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = `700 42px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#E05A2B';
-  ctx.fillText('¥', padX + 36, heroY + 180);
-
-  ctx.font = `800 90px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  const billText = formatYuan(selected.monthlyBill);
-  ctx.fillText(billText, padX + 74, heroY + 182);
-  const billW = ctx.measureText(billText).width;
-
-  ctx.font = `500 26px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
-  ctx.fillText('元 / 月', padX + 86 + billW, heroY + 178);
-
-  const rankBoxW = 286;
-  const rankBoxH = 96;
-  const rankBoxX = CARD_WIDTH - padX - 36 - rankBoxW;
-  const rankBoxY = heroY + 102;
-  drawRoundedRect(ctx, rankBoxX, rankBoxY, rankBoxW, rankBoxH, 18);
-  ctx.fillStyle = '#FDF0EB';
-  ctx.fill();
-  ctx.strokeStyle = '#E05A2B';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `800 34px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#E05A2B';
-  ctx.fillText(`第 ${selected.rank} / 31 省`, rankBoxX + rankBoxW / 2, rankBoxY + 36);
-
-  ctx.font = `500 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
-  ctx.fillText(
-    isAllTied ? '各省同额暂无差异' : '全国从贵到省排序',
-    rankBoxX + rankBoxW / 2,
-    rankBoxY + 72,
-  );
-
-  const dividerY = heroY + 224;
-  ctx.strokeStyle = '#E3DFD6';
+  ctx.strokeStyle = '#E5E1D8';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(padX + 36, dividerY);
-  ctx.lineTo(CARD_WIDTH - padX - 36, dividerY);
+  ctx.moveTo(padX, 76);
+  ctx.lineTo(CARD_WIDTH - padX, 76);
+  ctx.stroke();
+
+  const heroY = 98;
+  const cardProvinceName = formatProvinceCardName(selected.province.province, selected.region);
+  const regionSub =
+    selected.province.regions.length > 1
+      ? `省内价区 · ${getRegionCardShortLabel(selected.region)}`
+      : `${selected.province.area} · ${selected.activeSeasonName}`;
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `500 20px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText(regionSub, padX, heroY + 18);
+
+  const modePillText = `${getModeLabel(mode)} · ${formatKwh(monthlyKwh)} 度/月`;
+  ctx.font = `600 20px ${SANS_FONT}`;
+  const modePillW = ctx.measureText(modePillText).width + 36;
+  drawRoundedRect(ctx, CARD_WIDTH - padX - modePillW, heroY, modePillW, 38, 19);
+  ctx.fillStyle = '#EFECE4';
+  ctx.fill();
+  ctx.strokeStyle = '#DED9CE';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText(modePillText, CARD_WIDTH - padX - modePillW / 2, heroY + 19);
+
+  const heroHeadline = isAllTied
+    ? `${cardProvinceName}每月 ${formatKwh(monthlyKwh)} 度电，31 省并列`
+    : `${cardProvinceName}每月 ${formatKwh(monthlyKwh)} 度电，排全国第 ${selected.rank} 贵`;
+  const fittedHeroTitle = fitFontSizeForSingleLine(ctx, heroHeadline, contentW, 40, 28, 700, SERIF_FONT);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `700 ${fittedHeroTitle.size}px ${SERIF_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText(fittedHeroTitle.text, padX, heroY + 86);
+
+  const priceY = heroY + 178;
+  ctx.font = `700 42px ${SERIF_FONT}`;
+  ctx.fillStyle = '#C84B31';
+  ctx.fillText('¥', padX, priceY - 4);
+
+  const billText = formatYuan(selected.monthlyBill);
+  ctx.font = `700 84px ${SERIF_FONT}`;
+  ctx.fillStyle = '#C84B31';
+  ctx.fillText(billText, padX + 36, priceY);
+  const billW = ctx.measureText(billText).width;
+
+  ctx.font = `500 25px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText('元 / 月', padX + 48 + billW, priceY - 4);
+
+  const stampW = 248;
+  const stampH = 82;
+  const stampX = CARD_WIDTH - padX - stampW;
+  const stampY = heroY + 104;
+  drawRoundedRect(ctx, stampX, stampY, stampW, stampH, 12);
+  ctx.fillStyle = '#FDF4F1';
+  ctx.fill();
+  ctx.strokeStyle = '#C84B31';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 30px ${SERIF_FONT}`;
+  ctx.fillStyle = '#C84B31';
+  ctx.fillText(
+    isAllTied ? '31 省并列' : `第 ${selected.rank} / 31 省`,
+    stampX + stampW / 2,
+    stampY + 31,
+  );
+  ctx.font = `500 18px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText(
+    isAllTied ? '各省同额暂无差异' : '全国从贵到省排序',
+    stampX + stampW / 2,
+    stampY + 61,
+  );
+
+  const metricsY = heroY + 216;
+  ctx.strokeStyle = '#E5E1D8';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padX, metricsY - 14);
+  ctx.lineTo(CARD_WIDTH - padX, metricsY - 14);
   ctx.stroke();
 
   const metrics = [
@@ -327,60 +347,214 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     { label: '当前边际电价', value: `${formatPrice(selected.marginalPrice)} 元/度` },
     { label: '估算全年电费', value: `¥${formatYuan(selected.annualBill)}` },
   ];
-  const colW = (contentW - 72) / 3;
-  metrics.forEach((metric, index) => {
-    const mx = padX + 36 + index * colW;
+  const metricColW = contentW / 3;
+  metrics.forEach((m, idx) => {
+    const mx = padX + idx * metricColW;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.font = `500 21px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#5A6570';
-    ctx.fillText(metric.label, mx, dividerY + 40);
-    ctx.font = `700 30px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#16202A';
-    ctx.fillText(metric.value, mx, dividerY + 82);
+    ctx.font = `500 18px ${SANS_FONT}`;
+    ctx.fillStyle = '#6B675E';
+    ctx.fillText(m.label, mx, metricsY + 10);
+    ctx.font = `600 25px ${MONO_FONT}`;
+    ctx.fillStyle = '#1C1B18';
+    ctx.fillText(m.value, mx, metricsY + 42);
   });
 
-  const diffFromTop = top.monthlyBill - selected.monthlyBill;
-  const diffFromBottom = selected.monthlyBill - bottom.monthlyBill;
-  const topLabel = formatProvinceCardName(top.province.province, top.region);
-  const bottomLabel = formatProvinceCardName(bottom.province.province, bottom.region);
-  let diffSummary: string;
-  if (isAllTied) {
-    diffSummary = `各省同为 ¥${formatYuan(selected.monthlyBill)}，暂无排名差异`;
-  } else if (selected.province.code === top.province.code) {
-    diffSummary = `当前电量下全国最贵 · 比最省省（${bottomLabel}）每月多 ¥${formatYuan(diffFromBottom)}`;
-  } else if (selected.province.code === bottom.province.code) {
-    diffSummary = `当前电量下全国最省 · 比最贵省（${topLabel}）每月省 ¥${formatYuan(diffFromTop)}`;
-  } else {
-    diffSummary = `比最贵省（${topLabel}）省 ¥${formatYuan(diffFromTop)}/月 · 比最省省（${bottomLabel}）贵 ¥${formatYuan(diffFromBottom)}/月`;
+  const gap = isCompact ? 18 : 22;
+  const curvePanelY = metricsY + 62;
+  const curvePanelH = isCompact ? 228 : 240;
+  drawRoundedRect(ctx, padX, curvePanelY, contentW, curvePanelH, 16);
+  ctx.fillStyle = '#FDFBF7';
+  ctx.fill();
+  ctx.strokeStyle = '#E5E1D8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const provinces = ranked.map((r) => r.province);
+  const regionsMap: Record<string, string> = {};
+  for (const r of ranked) {
+    regionsMap[r.province.code] = r.region.id;
   }
+  const xMax = computeCurveXMax(monthlyKwh);
+  const curveData = buildCurveDataset(provinces, mode, regionsMap, xMax, true);
 
-  const diffPillY = heroY + heroH - 64;
-  drawRoundedRect(ctx, padX + 36, diffPillY, contentW - 72, 44, 12);
-  ctx.fillStyle = '#EDF1F5';
-  ctx.fill();
-  const fittedDiff = fitFontSizeForSingleLine(ctx, diffSummary, contentW - 100, 20, 15, 500);
-  ctx.font = `500 ${fittedDiff.size}px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(fittedDiff.text, CARD_WIDTH / 2, diffPillY + 22);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `600 20px ${SANS_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText(`31 省折合均价曲线（0°–${curveData.xMax}°）`, padX + 28, curvePanelY + 34);
 
-  const tierY = heroY + heroH + gap;
-  const rowStepLegend = isCompact ? 34 : 38;
-  const tierH = 128 + legendRows * rowStepLegend + 18;
-  drawRoundedRect(ctx, padX, tierY, contentW, tierH, 24);
-  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'right';
+  ctx.font = `500 18px ${MONO_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText(
+    `${cardProvinceName} ${formatPrice(selected.avgPrice)} 元/度`,
+    CARD_WIDTH - padX - 28,
+    curvePanelY + 34,
+  );
+
+  const plotLeft = padX + 72;
+  const plotRight = CARD_WIDTH - padX - 30;
+  const plotTop = curvePanelY + 52;
+  const plotBottom = curvePanelY + curvePanelH - 36;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+
+  const cxScale = (kwh: number): number =>
+    plotLeft + (Math.max(0, Math.min(curveData.xMax, kwh)) / curveData.xMax) * plotW;
+  const cyScale = (price: number): number => {
+    const span = Math.max(0.05, curveData.yMax - curveData.yMin);
+    const clamped = Math.max(curveData.yMin, Math.min(curveData.yMax, price));
+    return plotTop + plotH - ((clamped - curveData.yMin) / span) * plotH;
+  };
+
+  curveData.yTicks.forEach((tick) => {
+    const py = cyScale(tick);
+    ctx.strokeStyle = '#EAE6DC';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, py);
+    ctx.lineTo(plotRight, py);
+    ctx.stroke();
+
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.font = `400 16px ${MONO_FONT}`;
+    ctx.fillStyle = '#868278';
+    ctx.fillText(tick.toFixed(2), plotLeft - 10, py);
+  });
+
+  curveData.xTicks.forEach((tick, idx) => {
+    const px = cxScale(tick);
+    ctx.textAlign = idx === 0 ? 'left' : idx === curveData.xTicks.length - 1 ? 'right' : 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `400 16px ${MONO_FONT}`;
+    ctx.fillStyle = '#868278';
+    ctx.fillText(`${tick}°`, px, plotBottom + 24);
+  });
+
+  const currentAvgMap = new Map(ranked.map((r) => [r.province.code, r.avgPrice]));
+  const selectedSeries =
+    curveData.series.find((s) => s.province.code === selected.province.code) ?? curveData.series[0];
+
+  ctx.save();
+  ctx.beginPath();
+  selectedSeries.points.forEach((pt, idx) => {
+    const px = cxScale(pt.kwh);
+    const py = cyScale(pt.avgPrice);
+    if (idx === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  });
+  ctx.lineTo(plotRight, plotTop);
+  ctx.lineTo(plotLeft, plotTop);
+  ctx.closePath();
+  const aboveGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
+  aboveGrad.addColorStop(0, 'rgba(200, 75, 49, 0.14)');
+  aboveGrad.addColorStop(1, 'rgba(200, 75, 49, 0.01)');
+  ctx.fillStyle = aboveGrad;
   ctx.fill();
-  ctx.strokeStyle = '#E3DFD6';
-  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  selectedSeries.points.forEach((pt, idx) => {
+    const px = cxScale(pt.kwh);
+    const py = cyScale(pt.avgPrice);
+    if (idx === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  });
+  ctx.lineTo(plotRight, plotBottom);
+  ctx.lineTo(plotLeft, plotBottom);
+  ctx.closePath();
+  const belowGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
+  belowGrad.addColorStop(0, 'rgba(74, 111, 165, 0.01)');
+  belowGrad.addColorStop(1, 'rgba(74, 111, 165, 0.11)');
+  ctx.fillStyle = belowGrad;
+  ctx.fill();
+  ctx.restore();
+
+  curveData.series.forEach((seriesItem) => {
+    if (seriesItem.province.code === selected.province.code) {
+      return;
+    }
+    const avgNow = currentAvgMap.get(seriesItem.province.code) ?? seriesItem.endAvgPrice;
+    const isTibet = seriesItem.province.code === 'XZ';
+    const isAbove = avgNow > selected.avgPrice + 1e-9;
+    ctx.beginPath();
+    seriesItem.points.forEach((pt, idx) => {
+      const px = cxScale(pt.kwh);
+      const py = cyScale(pt.avgPrice);
+      if (idx === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.strokeStyle = isTibet
+      ? 'rgba(42, 140, 130, 0.72)'
+      : isAbove
+        ? 'rgba(200, 75, 49, 0.32)'
+        : 'rgba(74, 111, 165, 0.30)';
+    ctx.lineWidth = isTibet && mode === 'summer_jul' ? 2.2 : 1.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  });
+
+  ctx.beginPath();
+  selectedSeries.points.forEach((pt, idx) => {
+    const px = cxScale(pt.kwh);
+    const py = cyScale(pt.avgPrice);
+    if (idx === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  });
+  ctx.strokeStyle = '#1C1B18';
+  ctx.lineWidth = 3.2;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  const calX = cxScale(monthlyKwh);
+  const calY = cyScale(selected.avgPrice);
+  ctx.save();
+  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = '#C84B31';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(calX, plotTop - 4);
+  ctx.lineTo(calX, plotBottom + 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(calX, calY, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#C84B31';
+  ctx.fill();
+  ctx.strokeStyle = '#FDFBF7';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  const tierY = curvePanelY + curvePanelH + gap;
+  const rowStepLegend = isCompact ? 32 : 36;
+  const tierH = 104 + legendRows * rowStepLegend + 16;
+  drawRoundedRect(ctx, padX, tierY, contentW, tierH, 16);
+  ctx.fillStyle = '#FDFBF7';
+  ctx.fill();
+  ctx.strokeStyle = '#E5E1D8';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `700 26px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.fillText('阶梯电量与电费拆解', padX + 36, tierY + 46);
+  ctx.font = `700 22px ${SERIF_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText('阶梯电量与电费拆解', padX + 28, tierY + 38);
 
   const tierTag = selected.isReverseTierActive
     ? mode === 'summer_jul'
@@ -390,19 +564,19 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
       ? '无阶梯一口价'
       : selected.activeSeasonName;
   ctx.textAlign = 'right';
-  ctx.font = `600 21px ${FONT_FAMILY}`;
-  ctx.fillStyle = selected.isReverseTierActive ? '#1F7A72' : '#5A6570';
-  ctx.fillText(tierTag, CARD_WIDTH - padX - 36, tierY + 44);
+  ctx.font = `600 18px ${SANS_FONT}`;
+  ctx.fillStyle = selected.isReverseTierActive ? '#2A8C82' : '#6B675E';
+  ctx.fillText(tierTag, CARD_WIDTH - padX - 28, tierY + 37);
 
-  const barX = padX + 36;
-  const barY = tierY + 68;
-  const barW = contentW - 72;
-  const barH = 32;
+  const barX = padX + 28;
+  const barY = tierY + 56;
+  const barW = contentW - 56;
+  const barH = 22;
 
   ctx.save();
-  drawRoundedRect(ctx, barX, barY, barW, barH, 10);
+  drawRoundedRect(ctx, barX, barY, barW, barH, 8);
   ctx.clip();
-  ctx.fillStyle = '#EDF1F5';
+  ctx.fillStyle = '#ECE8DF';
   ctx.fillRect(barX, barY, barW, barH);
 
   if (monthlyKwh > 0 && activeSegments.length > 0) {
@@ -419,143 +593,155 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   }
   ctx.restore();
 
-  const innerW = contentW - 72;
+  const innerW = contentW - 56;
   const colGap = 20;
   const cellW = (innerW - colGap) / cols;
   const maxLegendTextW = cellW - 22;
   visibleSegments.slice(0, 6).forEach((seg, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
-    const sx = padX + 36 + col * (cellW + colGap);
-    const sy = tierY + 136 + row * rowStepLegend;
+    const sx = padX + 28 + col * (cellW + colGap);
+    const sy = tierY + 112 + row * rowStepLegend;
     ctx.fillStyle = getTierColor(seg.tierIndex, seg.isReverseTier, seg.isFlat, seg.totalTiers);
-    drawRoundedRect(ctx, sx, sy - 14, 14, 14, 4);
+    drawRoundedRect(ctx, sx, sy - 13, 12, 12, 3);
     ctx.fill();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     const rawText = `${seg.label} ${formatKwh(seg.kwh)}° × ${formatPrice(seg.price)} = ¥${formatYuan(seg.cost)}`;
-    const fittedLegend = fitFontSizeForSingleLine(ctx, rawText, maxLegendTextW, 19, 16, 600);
-    ctx.font = `600 ${fittedLegend.size}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#16202A';
-    ctx.fillText(fittedLegend.text, sx + 22, sy);
+    const fittedLegend = fitFontSizeForSingleLine(ctx, rawText, maxLegendTextW, 18, 14, 500, SANS_FONT);
+    ctx.font = `500 ${fittedLegend.size}px ${SANS_FONT}`;
+    ctx.fillStyle = '#1C1B18';
+    ctx.fillText(fittedLegend.text, sx + 20, sy);
   });
 
   const compY = tierY + tierH + gap;
-  const compRowStep = isCompact ? 46 : 50;
-  const compH = 82 + 5 * compRowStep + 18;
-  drawRoundedRect(ctx, padX, compY, contentW, compH, 24);
-  ctx.fillStyle = '#FFFFFF';
+  const compRowStep = isCompact ? 43 : 46;
+  const compH = 68 + 5 * compRowStep + 14;
+  drawRoundedRect(ctx, padX, compY, contentW, compH, 16);
+  ctx.fillStyle = '#FDFBF7';
   ctx.fill();
-  ctx.strokeStyle = '#E3DFD6';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#E5E1D8';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `700 26px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.fillText(`同电量全国对比（${formatKwh(monthlyKwh)} 度）`, padX + 36, compY + 46);
+  ctx.font = `700 22px ${SERIF_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText(`同电量全国对比（${formatKwh(monthlyKwh)} 度）`, padX + 28, compY + 38);
 
   ctx.textAlign = 'right';
-  ctx.font = `500 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
+  ctx.font = `500 18px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
   ctx.fillText(
-    isAllTied ? '各省电费均为 ¥0.00' : '最贵 2 省 vs 你 vs 最省 2 省',
-    CARD_WIDTH - padX - 36,
-    compY + 44,
+    isAllTied ? '31 省电费均为 ¥0.00' : '最贵 2 省 vs 你 vs 最省 2 省',
+    CARD_WIDTH - padX - 28,
+    compY + 37,
   );
 
   const compRows = buildComparisonRows(ranked, selected);
   const maxBill = Math.max(top.monthlyBill, 1);
-  const rowStartY = compY + 80;
+  const rowStartY = compY + 68;
 
   compRows.forEach((row, index) => {
     const ry = rowStartY + index * compRowStep;
     const isMe = row.province.code === selected.province.code;
 
     if (isMe) {
-      drawRoundedRect(ctx, padX + 22, ry - 14, contentW - 44, 40, 10);
-      ctx.fillStyle = '#FDF0EB';
+      drawRoundedRect(ctx, padX + 18, ry - 15, contentW - 36, 36, 8);
+      ctx.fillStyle = '#FDF2EE';
       ctx.fill();
     }
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = `700 22px ${FONT_FAMILY}`;
-    ctx.fillStyle = isMe ? '#E05A2B' : '#5A6570';
-    ctx.fillText(`#${row.rank}`, padX + 36, ry + 6);
+    ctx.font = `600 20px ${MONO_FONT}`;
+    ctx.fillStyle = isMe ? '#C84B31' : '#6B675E';
+    ctx.fillText(`#${row.rank}`, padX + 30, ry + 3);
 
     const baseName = formatProvinceCardName(row.province.province, row.region);
     const suffix = isMe ? '（你）' : '';
-    ctx.font = `${isMe ? '700' : '600'} 20px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#16202A';
-    const fittedRowLabel = fitPrefixWithFixedSuffix(ctx, baseName, suffix, 246);
-    ctx.fillText(fittedRowLabel, padX + 94, ry + 6);
+    ctx.font = `${isMe ? '700' : '500'} 20px ${SANS_FONT}`;
+    ctx.fillStyle = '#1C1B18';
+    const fittedRowLabel = fitPrefixWithFixedSuffix(ctx, baseName, suffix, 256);
+    ctx.fillText(fittedRowLabel, padX + 86, ry + 3);
 
-    const trackX = padX + 348;
-    const trackW = 400;
-    const trackH = 18;
-    drawRoundedRect(ctx, trackX, ry - 3, trackW, trackH, 9);
-    ctx.fillStyle = '#EDF1F5';
+    const trackX = padX + 354;
+    const trackW = 408;
+    const trackH = 12;
+    drawRoundedRect(ctx, trackX, ry - 3, trackW, trackH, 6);
+    ctx.fillStyle = '#ECE8DF';
     ctx.fill();
 
     const ratio = row.monthlyBill > 0 ? Math.max(0.04, row.monthlyBill / maxBill) : 0;
     if (ratio > 0) {
-      drawRoundedRect(ctx, trackX, ry - 3, Math.round(trackW * ratio), trackH, 9);
+      drawRoundedRect(ctx, trackX, ry - 3, Math.round(trackW * ratio), trackH, 6);
       ctx.fillStyle = isMe
-        ? '#E05A2B'
+        ? '#C84B31'
         : row.rank >= 30
-          ? '#1F7A72'
-          : '#8A98A8';
+          ? '#2A8C82'
+          : '#9A958A';
       ctx.fill();
     }
 
     ctx.textAlign = 'right';
-    ctx.font = `700 24px ${FONT_FAMILY}`;
-    ctx.fillStyle = isMe ? '#E05A2B' : '#16202A';
-    ctx.fillText(`¥${formatYuan(row.monthlyBill)}`, CARD_WIDTH - padX - 36, ry + 6);
+    ctx.font = `700 22px ${MONO_FONT}`;
+    ctx.fillStyle = isMe ? '#C84B31' : '#1C1B18';
+    ctx.fillText(`¥${formatYuan(row.monthlyBill)}`, CARD_WIDTH - padX - 28, ry + 3);
   });
 
   const insY = compY + compH + gap;
-  const insH = isCompact ? 148 : 156;
-  drawRoundedRect(ctx, padX, insY, contentW, insH, 20);
-  ctx.fillStyle = '#FDF0EB';
+  const insH = Math.min(138, Math.max(114, 1364 - insY - 14));
+  drawRoundedRect(ctx, padX, insY, contentW, insH, 12);
+  ctx.fillStyle = '#F3EFE6';
   ctx.fill();
-  ctx.strokeStyle = '#F2C6B5';
-  ctx.lineWidth = 2;
-  ctx.stroke();
 
-  drawRoundedRect(ctx, padX, insY, 10, insH, 5);
-  ctx.fillStyle = '#E05A2B';
+  drawRoundedRect(ctx, padX, insY, 6, insH, 3);
+  ctx.fillStyle = '#C84B31';
   ctx.fill();
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `700 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#E05A2B';
-  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 34, insY + 36);
+  ctx.font = `600 18px ${SANS_FONT}`;
+  ctx.fillStyle = '#C84B31';
+  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 26, insY + 30);
 
-  const fittedHeadline = fitFontSizeForSingleLine(ctx, insight.headline, contentW - 68, 24, 18, 700);
-  ctx.font = `700 ${fittedHeadline.size}px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#16202A';
-  ctx.fillText(fittedHeadline.text, padX + 34, insY + 72);
+  const fittedHeadline = fitFontSizeForSingleLine(
+    ctx,
+    insight.headline,
+    contentW - 52,
+    22,
+    17,
+    700,
+    SERIF_FONT,
+  );
+  ctx.font = `700 ${fittedHeadline.size}px ${SERIF_FONT}`;
+  ctx.fillStyle = '#1C1B18';
+  ctx.fillText(fittedHeadline.text, padX + 26, insY + 62);
 
-  ctx.font = `400 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#4A5560';
-  const detailLines = wrapTextLines(ctx, insight.detail, contentW - 68, 2);
+  ctx.font = `400 18px ${SANS_FONT}`;
+  ctx.fillStyle = '#534F47';
+  const detailLines = wrapTextLines(ctx, insight.detail, contentW - 52, 2);
   detailLines.forEach((line, idx) => {
-    ctx.fillText(line, padX + 34, insY + 105 + idx * 27);
+    ctx.fillText(line, padX + 26, insY + 92 + idx * 25);
   });
 
+  ctx.strokeStyle = '#E5E1D8';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(padX, 1370);
+  ctx.lineTo(CARD_WIDTH - padX, 1370);
+  ctx.stroke();
+
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `500 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#5A6570';
-  ctx.fillText('数据核验自 31 省发改委/电网官方文件 · 2026-12', padX, 1396);
+  ctx.font = `500 18px ${SANS_FONT}`;
+  ctx.fillStyle = '#6B675E';
+  ctx.fillText('数据核验自 31 省发改委/电网官方文件 · 2026-12', padX, 1404);
 
   ctx.textAlign = 'right';
-  ctx.fillText('不满 1kV 一户一表基础阶梯价（非峰谷）', CARD_WIDTH - padX, 1396);
+  ctx.fillText('不满 1kV 一户一表基础阶梯价（非峰谷）', CARD_WIDTH - padX, 1404);
 
   return canvas;
 }

@@ -112,7 +112,7 @@ export function ProvinceDrawer({
                 className="drawer-pin-btn"
                 onClick={() => onSelectAsMine(province.code)}
               >
-                设为我的省份
+                在主图表中高亮此省
               </button>
             )}
           </div>

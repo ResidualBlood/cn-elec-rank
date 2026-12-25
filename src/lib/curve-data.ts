@@ -1,0 +1,180 @@
+import {
+  calcProvinceBill,
+  resolveRegion,
+  type CalculationMode,
+  type ProvinceTariff,
+  type RegionTariff,
+} from './tariff-calc';
+
+export interface CurvePoint {
+  kwh: number;
+  avgPrice: number;
+  monthlyBill: number;
+}
+
+export interface ProvinceCurveSeries {
+  province: ProvinceTariff;
+  region: RegionTariff;
+  points: CurvePoint[];
+  endAvgPrice: number;
+}
+
+export interface CurveDataset {
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  yTicks: number[];
+  xTicks: number[];
+  sampleKwhs: number[];
+  series: ProvinceCurveSeries[];
+}
+
+export interface RightCalloutItem {
+  provinceCode: string;
+  label: string;
+  avgPrice: number;
+  rawY: number;
+  y: number;
+  isSelected: boolean;
+  tone: 'selected' | 'high' | 'low' | 'neutral';
+}
+
+const DEFAULT_X_MAX = 800;
+
+const KEY_BREAKPOINTS = [
+  0, 50, 100, 130, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 260, 280,
+  300, 310, 320, 330, 340, 350, 400, 420, 450, 480, 500, 600, 700, 800,
+];
+
+export function computeCurveXMax(monthlyKwh: number): number {
+  if (!Number.isFinite(monthlyKwh) || monthlyKwh <= DEFAULT_X_MAX) {
+    return DEFAULT_X_MAX;
+  }
+  return Math.min(2000, Math.ceil(monthlyKwh / 100) * 100);
+}
+
+export function buildSampleKwhs(xMax: number): number[] {
+  const set = new Set<number>();
+  const step = xMax <= 800 ? 20 : 40;
+  for (let k = 0; k <= xMax; k += step) {
+    set.add(k);
+  }
+  for (const bp of KEY_BREAKPOINTS) {
+    if (bp <= xMax) {
+      set.add(bp);
+    }
+  }
+  set.add(xMax);
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+export function buildXTicks(xMax: number, compact: boolean): number[] {
+  if (xMax <= DEFAULT_X_MAX) {
+    return compact ? [0, 200, 400, 600, 800] : [0, 150, 240, 300, 400, 600, 800];
+  }
+  if (compact) {
+    const mid = Math.round(xMax / 2 / 100) * 100;
+    return [0, mid, xMax];
+  }
+  const quarter = Math.round(xMax / 4 / 50) * 50;
+  const ticks = [0, quarter, quarter * 2, quarter * 3, xMax];
+  return Array.from(new Set(ticks)).sort((a, b) => a - b);
+}
+
+export function buildYTicks(yMin: number, yMax: number, step: number): number[] {
+  const ticks: number[] = [];
+  const count = Math.round((yMax - yMin) / step);
+  for (let i = 0; i <= count; i += 1) {
+    ticks.push(Number((yMin + i * step).toFixed(2)));
+  }
+  return ticks;
+}
+
+export function buildCurveDataset(
+  provinces: readonly ProvinceTariff[],
+  mode: CalculationMode,
+  selectedRegions: Readonly<Record<string, string>> = {},
+  xMaxInput: number = DEFAULT_X_MAX,
+  compactXTicks = false,
+): CurveDataset {
+  const xMax = Math.max(DEFAULT_X_MAX, Math.min(2000, Math.round(xMaxInput)));
+  const sampleKwhs = buildSampleKwhs(xMax);
+  let minAvg = Number.POSITIVE_INFINITY;
+  let maxAvg = Number.NEGATIVE_INFINITY;
+
+  const series: ProvinceCurveSeries[] = provinces.map((province) => {
+    const regionId = selectedRegions[province.code];
+    const region = resolveRegion(province, regionId);
+    const points: CurvePoint[] = sampleKwhs.map((kwh) => {
+      const res = calcProvinceBill(province, kwh, mode, region.id);
+      if (res.avgPrice < minAvg) {
+        minAvg = res.avgPrice;
+      }
+      if (res.avgPrice > maxAvg) {
+        maxAvg = res.avgPrice;
+      }
+      return {
+        kwh,
+        avgPrice: res.avgPrice,
+        monthlyBill: res.monthlyBill,
+      };
+    });
+    return {
+      province,
+      region,
+      points,
+      endAvgPrice: points[points.length - 1].avgPrice,
+    };
+  });
+
+  const yMin = Math.max(0.2, Math.floor((minAvg - 0.04) * 10) / 10);
+  const neededSpan = maxAvg + 0.03 - yMin;
+  const yStep = neededSpan <= 0.6 ? 0.15 : 0.2;
+  const intervals = Math.max(3, Math.ceil(neededSpan / yStep));
+  const yMax = Number((yMin + intervals * yStep).toFixed(2));
+
+  return {
+    xMax,
+    yMin,
+    yMax,
+    yTicks: buildYTicks(yMin, yMax, yStep),
+    xTicks: buildXTicks(xMax, compactXTicks),
+    sampleKwhs,
+    series,
+  };
+}
+
+export function resolveCalloutLayout(
+  candidates: readonly Omit<RightCalloutItem, 'y'>[],
+  minY: number,
+  maxY: number,
+  minGap: number,
+): RightCalloutItem[] {
+  if (candidates.length === 0) {
+    return [];
+  }
+  const sorted: RightCalloutItem[] = [...candidates]
+    .sort((a, b) => a.rawY - b.rawY)
+    .map((item) => ({
+      ...item,
+      y: Math.max(minY, Math.min(maxY, item.rawY)),
+    }));
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i].y - sorted[i - 1].y < minGap) {
+      sorted[i].y = sorted[i - 1].y + minGap;
+    }
+  }
+
+  const lastIdx = sorted.length - 1;
+  if (sorted[lastIdx].y > maxY) {
+    sorted[lastIdx].y = maxY;
+    for (let i = lastIdx - 1; i >= 0; i -= 1) {
+      if (sorted[i + 1].y - sorted[i].y < minGap) {
+        sorted[i].y = Math.max(minY, sorted[i + 1].y - minGap);
+      }
+    }
+  }
+
+  return sorted;
+}
