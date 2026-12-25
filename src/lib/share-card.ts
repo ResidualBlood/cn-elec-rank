@@ -179,6 +179,31 @@ function buildComparisonRows(
   });
 }
 
+export function collectShareCardText(payload: ShareCardPayload): string {
+  const { selected, ranked, monthlyKwh, mode, insight } = payload;
+  const compRows = buildComparisonRows(ranked, selected);
+  const parts: string[] = [
+    '中国省电价观察官方文件核验全年均摊月夏季冬季度元最贵省并列全国从到排序折合均价当前边际估算阶梯量与拆解同对比你数据看点不满一户表基础非峰谷',
+    selected.province.province,
+    selected.province.area,
+    selected.activeSeasonName,
+    getModeLabel(mode),
+    getRegionCardShortLabel(selected.region),
+    formatProvinceCardName(selected.province.province, selected.region),
+    formatKwh(monthlyKwh),
+    insight.badge,
+    insight.headline,
+    insight.detail,
+  ];
+  for (const seg of selected.breakdown) {
+    parts.push(seg.label);
+  }
+  for (const row of compRows) {
+    parts.push(formatProvinceCardName(row.province.province, row.region));
+  }
+  return Array.from(new Set(parts.join(''))).join('');
+}
+
 export function buildTextSummary(payload: ShareCardPayload): string {
   const { selected, ranked, monthlyKwh, mode, insight } = payload;
   const top = ranked[0];

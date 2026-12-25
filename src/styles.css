@@ -570,7 +570,8 @@ input {
   color: var(--ink);
 }
 
-.season-pill-btn-active {
+.season-pill-btn-active,
+.season-pill-btn-active:hover {
   background: var(--ink);
   color: var(--paper-elevated);
 }

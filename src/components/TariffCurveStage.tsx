@@ -66,6 +66,7 @@ export function TariffCurveStage({
     captured: boolean;
     lockedXMax: number;
     curveCode: string | null;
+    startedOnKnob: boolean;
   }>({
     active: false,
     pointerId: -1,
@@ -76,9 +77,14 @@ export function TariffCurveStage({
     captured: false,
     lockedXMax: DEFAULT_X_MAX,
     curveCode: null,
+    startedOnKnob: false,
   });
 
   const [containerWidth, setContainerWidth] = useState<number>(1440);
+  const [titleBounds, setTitleBounds] = useState<{ bottom: number; right: number }>({
+    bottom: 0,
+    right: 0,
+  });
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isNearCaliper, setIsNearCaliper] = useState<boolean>(false);
@@ -88,18 +94,39 @@ export function TariffCurveStage({
     if (!node) {
       return;
     }
-    const updateWidth = (): void => {
-      const next = Math.round(node.getBoundingClientRect().width);
+    const updateLayoutMetrics = (): void => {
+      const containerRect = node.getBoundingClientRect();
+      const next = Math.round(containerRect.width);
       if (next > 0) {
         setContainerWidth(next);
       }
+      const headEl = node.parentElement?.querySelector('.hero-editorial-head');
+      if (headEl && next >= 1080) {
+        const headRect = headEl.getBoundingClientRect();
+        const relBottom = Math.max(0, Math.ceil(headRect.bottom - containerRect.top));
+        const relRight = Math.max(0, Math.ceil(headRect.right - containerRect.left));
+        setTitleBounds((prev) =>
+          prev.bottom === relBottom && prev.right === relRight
+            ? prev
+            : { bottom: relBottom, right: relRight },
+        );
+      } else {
+        setTitleBounds((prev) => (prev.bottom === 0 && prev.right === 0 ? prev : { bottom: 0, right: 0 }));
+      }
     };
-    updateWidth();
+    updateLayoutMetrics();
+    if (typeof document !== 'undefined' && 'fonts' in document) {
+      document.fonts.ready.then(() => updateLayoutMetrics()).catch(() => undefined);
+    }
     if (typeof ResizeObserver === 'undefined') {
       return;
     }
-    const observer = new ResizeObserver(() => updateWidth());
+    const observer = new ResizeObserver(() => updateLayoutMetrics());
     observer.observe(node);
+    const headEl = node.parentElement?.querySelector('.hero-editorial-head');
+    if (headEl) {
+      observer.observe(headEl);
+    }
     return () => observer.disconnect();
   }, []);
 
@@ -124,26 +151,72 @@ export function TariffCurveStage({
         ? 544
         : 420;
 
-  const pad = isCompact
-    ? { left: 36, right: 16, top: 44, bottom: 42 }
+  const basePad = isCompact
+    ? { left: 54, right: 24, top: 44, bottom: 42 }
     : isWideDesktop
       ? {
-          left: 52,
-          right: 158,
+          left: 74,
+          right: 184,
           top: containerWidth >= 1560 ? 128 : 114,
           bottom: 46,
         }
-      : { left: 50, right: 148, top: 44, bottom: 46 };
+      : { left: 72, right: 176, top: 44, bottom: 46 };
 
-  const plotW = Math.max(120, svgWidth - pad.left - pad.right);
-  const plotH = Math.max(120, svgHeight - pad.top - pad.bottom);
-  const plotLeft = pad.left;
-  const plotRight = pad.left + plotW;
-  const plotTop = pad.top;
-  const plotBottom = pad.top + plotH;
+  const plotLeft = basePad.left;
+  const plotW = Math.max(120, svgWidth - basePad.left - basePad.right);
+  const plotRight = plotLeft + plotW;
+  const plotBottom = svgHeight - basePad.bottom;
 
-  const titleClearBottom = isWideDesktop ? (containerWidth >= 1560 ? 212 : 194) : 0;
-  const titleClearRight = isWideDesktop ? Math.min(plotRight - 140, Math.max(660, svgWidth * 0.47)) : 0;
+  const fallbackTitleBottom = isWideDesktop ? (containerWidth >= 1560 ? 212 : 194) : 0;
+  const fallbackTitleRight = isWideDesktop
+    ? Math.min(plotRight - 140, Math.max(660, svgWidth * 0.47))
+    : 0;
+  const measuredTitleBottom = isWideDesktop
+    ? Math.max(fallbackTitleBottom, titleBounds.bottom)
+    : 0;
+  const measuredTitleRight = isWideDesktop
+    ? Math.max(fallbackTitleRight, titleBounds.right)
+    : 0;
+  const titleClearBottom = isWideDesktop ? measuredTitleBottom + 10 : 0;
+  const titleClearRight = isWideDesktop
+    ? Math.min(plotRight - 60, measuredTitleRight + 20)
+    : 0;
+
+  const plotTop = useMemo(() => {
+    if (!isWideDesktop) {
+      return basePad.top;
+    }
+    const safeCurveTop = measuredTitleBottom + 24;
+    const span = Math.max(0.05, curveData.yMax - curveData.yMin);
+    let maxPriceUnderTitle = Number.NEGATIVE_INFINITY;
+    for (const pt of envelope) {
+      const px = plotLeft + (Math.max(0, Math.min(curveData.xMax, pt.kwh)) / curveData.xMax) * plotW;
+      if (px <= titleClearRight + 12 && pt.upperPrice > maxPriceUnderTitle) {
+        maxPriceUnderTitle = pt.upperPrice;
+      }
+    }
+    if (!Number.isFinite(maxPriceUnderTitle)) {
+      return basePad.top;
+    }
+    const ratio = Math.max(0.05, Math.min(1, (maxPriceUnderTitle - curveData.yMin) / span));
+    const availableBelowTitle = Math.max(120, plotBottom - safeCurveTop);
+    const neededPlotTop = Math.ceil(plotBottom - availableBelowTitle / ratio);
+    return Math.max(basePad.top, Math.min(plotBottom - 180, neededPlotTop));
+  }, [
+    basePad.top,
+    curveData.xMax,
+    curveData.yMax,
+    curveData.yMin,
+    envelope,
+    isWideDesktop,
+    measuredTitleBottom,
+    plotBottom,
+    plotLeft,
+    plotW,
+    titleClearRight,
+  ]);
+
+  const plotH = Math.max(120, plotBottom - plotTop);
 
   const xScale = (kwh: number): number =>
     plotLeft + (Math.max(0, Math.min(curveData.xMax, kwh)) / curveData.xMax) * plotW;
@@ -167,7 +240,7 @@ export function TariffCurveStage({
     curveData.series.find((item) => item.province.code === selectedCode) ?? curveData.series[0];
   const selectedPathD = useMemo(
     () => buildPath(selectedSeries),
-    [selectedSeries, svgWidth, svgHeight, curveData.xMax, curveData.yMin, curveData.yMax],
+    [selectedSeries, svgWidth, svgHeight, plotTop, curveData.xMax, curveData.yMin, curveData.yMax],
   );
 
   const { upperRibbonD, lowerRibbonD, upperEdgeD, lowerEdgeD } = useMemo(() => {
@@ -196,7 +269,7 @@ export function TariffCurveStage({
       upperEdgeD: upFwd.join(' '),
       lowerEdgeD: lowFwd.join(' '),
     };
-  }, [envelope, selectedSeries, svgWidth, svgHeight, curveData.xMax, curveData.yMin, curveData.yMax]);
+  }, [envelope, selectedSeries, svgWidth, svgHeight, plotTop, curveData.xMax, curveData.yMin, curveData.yMax]);
 
   const currentPriceByCode = useMemo(() => {
     const map = new Map<string, number>();
@@ -260,13 +333,16 @@ export function TariffCurveStage({
 
   const caliperX = xScale(monthlyKwh);
   const caliperY = yScale(selectedCurrentAvg);
-  const knobR = isCompact ? 14 : 17;
-  const dialOuterR = isCompact ? 22 : 28;
-  const dialTickInnerR = isCompact ? 19.2 : 24.5;
+  const knobR = isCompact ? 12.5 : 17;
+  const dialOuterR = isCompact ? 18.5 : 28;
+  const dialTickInnerR = isCompact ? 16 : 24.5;
+  const haloR = isCompact ? 22 : 35;
+  const yTickOffsetX = isCompact ? 22 : 32;
+  const calloutOffsetX = 36;
   const pillText = `${formatKwh(monthlyKwh)} 度/月`;
   const pillW = Math.max(96, pillText.length * 8.6 + 34);
   const pillH = isCompact ? 24 : 26;
-  const pillOffset = isCompact ? 38 : 48;
+  const pillOffset = isCompact ? 34 : 48;
   const pillBelowY = caliperY + pillOffset;
   const pillAboveY = caliperY - pillOffset;
   const shouldFlipPillAbove = pillBelowY + pillH / 2 > plotBottom - 8;
@@ -319,14 +395,27 @@ export function TariffCurveStage({
     return nearest;
   };
 
+  const isPointOnCaliperKnob = (clientX: number, clientY: number): boolean => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    const localX = ((clientX - rect.left) / rect.width) * svgWidth;
+    const localY = ((clientY - rect.top) / rect.height) * svgHeight;
+    return Math.hypot(localX - caliperX, localY - caliperY) <= knobR + 6;
+  };
+
   const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>): void => {
     if (event.button !== 0 && event.pointerType === 'mouse') {
       return;
     }
+    const startedOnKnob = isPointOnCaliperKnob(event.clientX, event.clientY);
     const target = event.target as Element | null;
-    const clickedCurveCode = target?.hasAttribute('data-curve-code')
-      ? findNearestSeries(event.clientX, event.clientY)?.province.code ?? null
-      : null;
+    const clickedCurveCode = startedOnKnob
+      ? null
+      : target?.hasAttribute('data-curve-code')
+        ? findNearestSeries(event.clientX, event.clientY)?.province.code ?? null
+        : null;
     const lockedXMax = computeCurveXMax(monthlyKwh);
     const isMouse = event.pointerType === 'mouse';
     dragStateRef.current = {
@@ -339,12 +428,13 @@ export function TariffCurveStage({
       captured: isMouse,
       lockedXMax,
       curveCode: clickedCurveCode,
+      startedOnKnob,
     };
     setHoverInfo(null);
     if (isMouse) {
       setIsDragging(true);
       event.currentTarget.setPointerCapture(event.pointerId);
-      if (!clickedCurveCode) {
+      if (!clickedCurveCode && !startedOnKnob) {
         onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
       }
     }
@@ -399,6 +489,7 @@ export function TariffCurveStage({
     drag.moved = false;
     drag.captured = false;
     drag.curveCode = null;
+    drag.startedOnKnob = false;
     setIsDragging(false);
     if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
       event.currentTarget.releasePointerCapture(pointerId);
@@ -410,16 +501,20 @@ export function TariffCurveStage({
     if (!drag.active || drag.pointerId !== event.pointerId) {
       return;
     }
-    const { moved, captured, pointerId, curveCode, lockedXMax } = drag;
+    const { moved, captured, pointerId, curveCode, lockedXMax, startedOnKnob } = drag;
     drag.active = false;
     drag.moved = false;
     drag.captured = false;
     drag.curveCode = null;
+    drag.startedOnKnob = false;
     setIsDragging(false);
     if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
       event.currentTarget.releasePointerCapture(pointerId);
     }
     if (!moved) {
+      if (startedOnKnob) {
+        return;
+      }
       if (curveCode) {
         onSelectProvince(curveCode);
       } else {
@@ -618,7 +713,7 @@ export function TariffCurveStage({
                   />
                   {!blockedByTitle && (
                     <text
-                      x={plotLeft - 10}
+                      x={plotLeft - yTickOffsetX}
                       y={py + 4}
                       textAnchor="end"
                       fill="#7A756A"
@@ -810,17 +905,17 @@ export function TariffCurveStage({
                   <g key={item.provinceCode}>
                     {Math.abs(item.y - item.rawY) > 2 && (
                       <line
-                        x1={plotRight + 2}
+                        x1={plotRight + 4}
                         y1={item.rawY}
-                        x2={plotRight + 10}
+                        x2={plotRight + calloutOffsetX - 5}
                         y2={item.y}
                         stroke={fill}
-                        strokeOpacity="0.45"
+                        strokeOpacity="0.4"
                         strokeWidth="1"
                       />
                     )}
                     <text
-                      x={plotRight + 13}
+                      x={plotRight + calloutOffsetX}
                       y={item.y + 4}
                       fill={fill}
                       fontSize="12"
@@ -864,7 +959,7 @@ export function TariffCurveStage({
               <circle
                 cx="0"
                 cy="0"
-                r={isCompact ? 27 : 35}
+                r={haloR}
                 fill={`url(#${haloGradId})`}
               />
               <circle

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   buildTextSummary,
+  collectShareCardText,
   renderShareCardCanvas,
   type ShareCardPayload,
 } from '../lib/share-card';
@@ -12,6 +13,31 @@ interface ShareCardModalProps {
   onClose: () => void;
 }
 
+const FONT_WAIT_TIMEOUT_MS = 1200;
+
+async function waitForCardFonts(sampleText: string): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) {
+    return;
+  }
+  const loadJobs: Array<Promise<unknown>> = [
+    document.fonts.ready,
+    document.fonts.load('700 40px "Noto Serif SC"', sampleText),
+    document.fonts.load('700 22px "Noto Serif SC"', sampleText),
+    document.fonts.load('400 18px "Noto Sans SC"', sampleText),
+    document.fonts.load('500 20px "Noto Sans SC"', sampleText),
+    document.fonts.load('600 20px "Noto Sans SC"', sampleText),
+    document.fonts.load('700 20px "Noto Sans SC"', sampleText),
+    document.fonts.load('600 24px "JetBrains Mono"', '0123456789.¥°#/-'),
+  ].map((job) => job.catch(() => undefined));
+
+  await Promise.race([
+    Promise.all(loadJobs),
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, FONT_WAIT_TIMEOUT_MS);
+    }),
+  ]);
+}
+
 export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) {
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
@@ -20,9 +46,18 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
     if (!open) {
       return;
     }
-    const canvas = renderShareCardCanvas(payload);
-    setImageDataUrl(canvas.toDataURL('image/png'));
+    let cancelled = false;
+    setImageDataUrl('');
     setCopied(false);
+
+    const sampleText = collectShareCardText(payload);
+    void waitForCardFonts(sampleText).then(() => {
+      if (cancelled) {
+        return;
+      }
+      const canvas = renderShareCardCanvas(payload);
+      setImageDataUrl(canvas.toDataURL('image/png'));
+    });
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
@@ -30,7 +65,10 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open, payload, onClose]);
 
   if (!open) {
