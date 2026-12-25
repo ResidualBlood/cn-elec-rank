@@ -228,12 +228,39 @@ export function TariffCurveStage({
     return Math.max(0, Math.min(lockedXMax, raw));
   };
 
+  const findNearestSeries = (
+    clientX: number,
+    clientY: number,
+  ): ProvinceCurveSeries | null => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    const localX = ((clientX - rect.left) / rect.width) * svgWidth;
+    const localY = ((clientY - rect.top) / rect.height) * svgHeight;
+    const ratio = Math.max(0, Math.min(1, (localX - plotLeft) / plotW));
+    const kwh = ratio * curveData.xMax;
+    let nearest: ProvinceCurveSeries | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const item of curveData.series) {
+      const { avgPrice } = calcProvinceBill(item.province, kwh, mode, item.region.id);
+      const distance = Math.abs(yScale(avgPrice) - localY);
+      if (distance < nearestDistance) {
+        nearest = item;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  };
+
   const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>): void => {
     if (event.button !== 0 && event.pointerType === 'mouse') {
       return;
     }
     const target = event.target as Element | null;
-    const clickedCurveCode = target?.getAttribute('data-curve-code') ?? null;
+    const clickedCurveCode = target?.hasAttribute('data-curve-code')
+      ? findNearestSeries(event.clientX, event.clientY)?.province.code ?? null
+      : null;
     const lockedXMax = computeCurveXMax(monthlyKwh);
     const isMouse = event.pointerType === 'mouse';
     dragStateRef.current = {
@@ -344,7 +371,7 @@ export function TariffCurveStage({
   };
 
   const handleCurveHover = (
-    item: ProvinceCurveSeries,
+    hitItem: ProvinceCurveSeries,
     event: React.MouseEvent<SVGPathElement>,
   ): void => {
     if (isDragging || isCompact) {
@@ -355,6 +382,7 @@ export function TariffCurveStage({
       return;
     }
     const rect = container.getBoundingClientRect();
+    const item = findNearestSeries(event.clientX, event.clientY) ?? hitItem;
     const res = calcProvinceBill(item.province, monthlyKwh, mode, item.region.id);
     setHoverInfo({
       code: item.province.code,
