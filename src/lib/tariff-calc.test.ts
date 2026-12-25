@@ -3,10 +3,12 @@ import {
   buildCurveDataset,
   computeCurveEnvelope,
   computeCurveXMax,
+  computeProvinceCrossovers,
   resolveCalloutLayout,
 } from './curve-data';
 import { TARIFF_DATASET } from './data';
 import { formatProvinceCardName, parseKwhInput } from './format';
+import { generateQrMatrix } from './qr-code';
 import { buildTextSummary } from './share-card';
 import {
   calcProvinceBill,
@@ -16,6 +18,7 @@ import {
   rankProvinces,
   type CalculationMode,
 } from './tariff-calc';
+import { buildShareUrl, parseUrlState, serializeUrlState } from './url-state';
 
 const BOUNDARY_KWH_LIST = [0, 1, 100, 150, 170, 200, 260, 300, 400, 500, 600, 1000, 2000];
 const ALL_MODES: CalculationMode[] = ['annual_avg', 'summer_jul', 'winter_jan'];
@@ -489,6 +492,123 @@ describe('curve-data sampling and callout anti-overlap', () => {
         expect(sawUpper).toBe(true);
         expect(sawLower).toBe(true);
       }
+    }
+  });
+
+  it('computes dual-province crossover kWh accurately for Qinghai vs Beijing and Henan vs Shanghai', () => {
+    const qh = TARIFF_DATASET.provinces.find((p) => p.code === 'QH')!;
+    const bj = TARIFF_DATASET.provinces.find((p) => p.code === 'BJ')!;
+    const ha = TARIFF_DATASET.provinces.find((p) => p.code === 'HA')!;
+    const sh = TARIFF_DATASET.provinces.find((p) => p.code === 'SH')!;
+
+    const qhBj = computeProvinceCrossovers(qh, undefined, bj, undefined, 'annual_avg', 1000);
+    expect(qhBj.length).toBeGreaterThanOrEqual(1);
+    expect(qhBj[0].overtakerCode).toBe('QH');
+    expect(qhBj[0].overtakenCode).toBe('BJ');
+    expect(qhBj[0].kwh).toBeGreaterThanOrEqual(380);
+    expect(qhBj[0].kwh).toBeLessThanOrEqual(398);
+
+    const haSh = computeProvinceCrossovers(ha, undefined, sh, undefined, 'annual_avg', 1000);
+    expect(haSh.length).toBeGreaterThanOrEqual(1);
+    expect(haSh[0].overtakerCode).toBe('HA');
+    expect(haSh[0].overtakenCode).toBe('SH');
+    expect(haSh[0].kwh).toBeGreaterThanOrEqual(308);
+    expect(haSh[0].kwh).toBeLessThanOrEqual(324);
+  });
+});
+
+describe('URL state serialization and local QR matrix generation', () => {
+  it('round-trips valid URL parameters and safely falls back on malformed inputs', () => {
+    const provinces = TARIFF_DATASET.provinces;
+    const state = {
+      provinceCode: 'GD',
+      selectedRegions: { GD: 'gd-9', XJ: 'xj-2' },
+      monthlyKwh: 400,
+      mode: 'summer_jul' as CalculationMode,
+      compareCode: 'BJ',
+    };
+    const qs = serializeUrlState(state, provinces);
+    expect(qs).toContain('p=GD');
+    expect(qs).toContain('GD%3Agd-9');
+    expect(qs).toContain('k=400');
+    expect(qs).toContain('m=summer_jul');
+    expect(qs).toContain('c=BJ');
+
+    const restored = parseUrlState(qs, provinces);
+    expect(restored).toEqual(state);
+
+    const fallback = parseUrlState('?p=INVALID&r=GD:bad,XX:1&k=-99&m=bogus&c=JS', provinces);
+    expect(fallback).toEqual({
+      provinceCode: 'JS',
+      selectedRegions: {},
+      monthlyKwh: 300,
+      mode: 'annual_avg',
+      compareCode: null,
+    });
+
+    const clamped = parseUrlState('?p=sh&k=9999&c=SH', provinces);
+    expect(clamped.provinceCode).toBe('SH');
+    expect(clamped.monthlyKwh).toBe(2000);
+    expect(clamped.compareCode).toBeNull();
+
+    const defaultQs = serializeUrlState(
+      {
+        provinceCode: 'JS',
+        selectedRegions: {},
+        monthlyKwh: 300,
+        mode: 'annual_avg',
+        compareCode: null,
+      },
+      provinces,
+    );
+    expect(defaultQs).toBe('');
+    expect(buildShareUrl(state, provinces, 'https://example.com/app/')).toBe(
+      `https://example.com/app/${qs}`,
+    );
+  });
+
+  it('generates valid ISO-compliant local QR matrices with finder and timing patterns', () => {
+    const urls = [
+      'https://residualblood.github.io/cn-elec-rank/',
+      'https://residualblood.github.io/cn-elec-rank/?p=GD&r=GD%3Agd-9&k=400&m=summer_jul&c=BJ',
+    ];
+    for (const url of urls) {
+      const qr = generateQrMatrix(url);
+      expect(qr.version).toBeGreaterThanOrEqual(2);
+      expect(qr.version).toBeLessThanOrEqual(10);
+      expect(qr.size).toBe(qr.version * 4 + 17);
+      expect(qr.modules).toHaveLength(qr.size);
+
+      const checkFinder = (r0: number, c0: number): void => {
+        for (let r = 0; r < 7; r += 1) {
+          for (let c = 0; c < 7; c += 1) {
+            const border = r === 0 || r === 6 || c === 0 || c === 6;
+            const core = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            expect(qr.modules[r0 + r][c0 + c]).toBe(border || core);
+          }
+        }
+      };
+      checkFinder(0, 0);
+      checkFinder(0, qr.size - 7);
+      checkFinder(qr.size - 7, 0);
+
+      for (let i = 8; i < qr.size - 8; i += 1) {
+        expect(qr.modules[6][i]).toBe(i % 2 === 0);
+        expect(qr.modules[i][6]).toBe(i % 2 === 0);
+      }
+      expect(qr.modules[qr.size - 8][8]).toBe(true);
+
+      let dark = 0;
+      for (const row of qr.modules) {
+        for (const cell of row) {
+          if (cell) {
+            dark += 1;
+          }
+        }
+      }
+      const ratio = dark / (qr.size * qr.size);
+      expect(ratio).toBeGreaterThan(0.28);
+      expect(ratio).toBeLessThan(0.72);
     }
   });
 });

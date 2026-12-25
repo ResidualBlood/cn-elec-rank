@@ -6,6 +6,9 @@ interface ProvincePickerModalProps {
   open: boolean;
   provinces: readonly ProvinceTariff[];
   selectedProvinceCode: string;
+  disabledCode?: string;
+  title?: string;
+  kicker?: string;
   onSelect: (code: string) => void;
   onClose: () => void;
 }
@@ -16,6 +19,9 @@ export function ProvincePickerModal({
   open,
   provinces,
   selectedProvinceCode,
+  disabledCode,
+  title = '选择你的省份',
+  kicker = '31 省居民电价目录',
   onSelect,
   onClose,
 }: ProvincePickerModalProps) {
@@ -60,8 +66,8 @@ export function ProvincePickerModal({
       >
         <div className="picker-modal-header">
           <div>
-            <p className="editorial-kicker">31 省居民电价目录</p>
-            <h2 className="picker-modal-title">选择你的省份</h2>
+            <p className="editorial-kicker">{kicker}</p>
+            <h2 className="picker-modal-title">{title}</h2>
           </div>
           <button
             type="button"
@@ -83,13 +89,18 @@ export function ProvincePickerModal({
                     prov.regions.find((item) => item.isDefault) ?? prov.regions[0];
                   const basePrice = defaultRegion.seasons[0].tiers[0].price;
                   const active = prov.code === selectedProvinceCode;
+                  const disabled = prov.code === disabledCode;
                   return (
                     <button
                       key={prov.code}
                       type="button"
+                      disabled={disabled}
                       data-pick-province={prov.code}
-                      className={`picker-prov-btn${active ? ' picker-prov-btn-active' : ''}`}
+                      className={`picker-prov-btn${active ? ' picker-prov-btn-active' : ''}${disabled ? ' picker-prov-btn-disabled' : ''}`}
                       onClick={() => {
+                        if (disabled) {
+                          return;
+                        }
                         onSelect(prov.code);
                         onClose();
                       }}

@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AmbientPaperBackdrop } from './components/AmbientPaperBackdrop';
+import { ChapterRuler } from './components/ChapterRuler';
 import { EditorialStatement } from './components/EditorialStatement';
 import { MethodologySection } from './components/MethodologySection';
 import { ProvinceDrawer } from './components/ProvinceDrawer';
 import { ProvincePickerModal } from './components/ProvincePickerModal';
 import { RankingBoard } from './components/RankingBoard';
 import { ShareCardModal } from './components/ShareCardModal';
+import { StoryChapters, type StoryJumpTarget } from './components/StoryChapters';
 import { TariffCurveStage } from './components/TariffCurveStage';
+import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { TARIFF_DATASET } from './lib/data';
 import {
   clampKwh,
@@ -22,6 +26,7 @@ import {
   type CalculationMode,
   type InsightAction,
 } from './lib/tariff-calc';
+import { buildShareUrl, parseUrlState, serializeUrlState } from './lib/url-state';
 import { prefersReducedMotion } from './lib/useScrollReveal';
 
 const QUICK_PROVINCES = ['JS', 'BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
@@ -40,24 +45,109 @@ function easeOutCubic(progress: number): number {
 
 export function App() {
   const provinces = TARIFF_DATASET.provinces;
-  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>('JS');
-  const [selectedRegions, setSelectedRegions] = useState<Record<string, string>>({});
-  const [monthlyKwh, setMonthlyKwh] = useState<number>(300);
-  const [targetKwh, setTargetKwh] = useState<number>(300);
-  const [mode, setMode] = useState<CalculationMode>('annual_avg');
+  const initialState = useMemo(
+    () =>
+      parseUrlState(
+        typeof window !== 'undefined' ? window.location.search : '',
+        provinces,
+      ),
+    [provinces],
+  );
+
+  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>(
+    initialState.provinceCode,
+  );
+  const [compareProvinceCode, setCompareProvinceCode] = useState<string | null>(
+    initialState.compareCode,
+  );
+  const [selectedRegions, setSelectedRegions] = useState<Record<string, string>>(
+    initialState.selectedRegions,
+  );
+  const [monthlyKwh, setMonthlyKwh] = useState<number>(initialState.monthlyKwh);
+  const [targetKwh, setTargetKwh] = useState<number>(initialState.monthlyKwh);
+  const [mode, setMode] = useState<CalculationMode>(initialState.mode);
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState<boolean>(false);
+  const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
+  const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
+  const [isKwhTweening, setIsKwhTweening] = useState<boolean>(false);
+  const [scrollProgress, setScrollProgress] = useState<number>(0);
+  const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const currentKwhRef = useRef<number>(300);
+  const currentKwhRef = useRef<number>(initialState.monthlyKwh);
+  const targetKwhRef = useRef<number>(initialState.monthlyKwh);
   const tweenRafRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string): void => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    const updateScrollState = (): void => {
+      rafId = null;
+      const maxScroll = Math.max(
+        1,
+        document.documentElement.scrollHeight - window.innerHeight,
+      );
+      const ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+      setScrollProgress(ratio);
+      setShowBackToTop(window.scrollY > 420);
+    };
+    const onScroll = (): void => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(updateScrollState);
+    };
+    updateScrollState();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
 
   const cancelKwhTween = useCallback((): void => {
     if (tweenRafRef.current !== null) {
       window.cancelAnimationFrame(tweenRafRef.current);
       tweenRafRef.current = null;
     }
+    setIsKwhTweening(false);
+  }, []);
+
+  const settleKwhTween = useCallback((): void => {
+    if (tweenRafRef.current !== null) {
+      window.cancelAnimationFrame(tweenRafRef.current);
+      tweenRafRef.current = null;
+      const destination = targetKwhRef.current;
+      currentKwhRef.current = destination;
+      setMonthlyKwh(destination);
+    }
+    setIsKwhTweening(false);
   }, []);
 
   const setKwhImmediate = useCallback(
@@ -65,6 +155,7 @@ export function App() {
       cancelKwhTween();
       const clamped = clampKwh(nextKwh);
       currentKwhRef.current = clamped;
+      targetKwhRef.current = clamped;
       setTargetKwh(clamped);
       setMonthlyKwh(clamped);
     },
@@ -75,14 +166,17 @@ export function App() {
     (nextKwh: number): void => {
       cancelKwhTween();
       const destination = clampKwh(nextKwh);
+      targetKwhRef.current = destination;
       setTargetKwh(destination);
       const start = currentKwhRef.current;
       if (start === destination || prefersReducedMotion()) {
         currentKwhRef.current = destination;
         setMonthlyKwh(destination);
+        setIsKwhTweening(false);
         return;
       }
 
+      setIsKwhTweening(true);
       let startTime: number | null = null;
       const step = (now: number): void => {
         if (startTime === null) {
@@ -99,6 +193,7 @@ export function App() {
           tweenRafRef.current = window.requestAnimationFrame(step);
         } else {
           tweenRafRef.current = null;
+          setIsKwhTweening(false);
         }
       };
       tweenRafRef.current = window.requestAnimationFrame(step);
@@ -127,6 +222,83 @@ export function App() {
     () => ranked.find((item) => item.province.code === selectedProvince.code) ?? ranked[0],
     [ranked, selectedProvince.code],
   );
+
+  const effectiveCompareCode =
+    compareProvinceCode && compareProvinceCode !== selectedProvince.code
+      ? compareProvinceCode
+      : null;
+
+  const compareResult = useMemo(
+    () =>
+      effectiveCompareCode
+        ? ranked.find((item) => item.province.code === effectiveCompareCode) ?? null
+        : null,
+    [ranked, effectiveCompareCode],
+  );
+
+  const compareCrossovers = useMemo(() => {
+    if (!compareResult) {
+      return [];
+    }
+    return computeProvinceCrossovers(
+      selectedResult.province,
+      selectedResult.region.id,
+      compareResult.province,
+      compareResult.region.id,
+      mode,
+      computeCurveXMax(monthlyKwh),
+    );
+  }, [compareResult, mode, monthlyKwh, selectedResult.province, selectedResult.region.id]);
+
+  const urlStatePayload = useMemo(
+    () => ({
+      provinceCode: selectedProvince.code,
+      selectedRegions,
+      monthlyKwh: targetKwh,
+      mode,
+      compareCode: effectiveCompareCode,
+    }),
+    [effectiveCompareCode, mode, selectedProvince.code, selectedRegions, targetKwh],
+  );
+
+  const shareUrl = useMemo(
+    () => buildShareUrl(urlStatePayload, provinces),
+    [provinces, urlStatePayload],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) {
+      return;
+    }
+    const query = serializeUrlState(urlStatePayload, provinces);
+    const nextUrl = `${window.location.pathname}${query}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [provinces, urlStatePayload]);
+
+  const handleCopyShareLink = useCallback(async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('已复制当前对比链接');
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = shareUrl;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      showToast('已复制当前对比链接');
+    }
+  }, [shareUrl, showToast]);
+
+  const handleSelectPrimaryProvince = useCallback((code: string): void => {
+    setSelectedProvinceCode(code);
+    setCompareProvinceCode((prev) => (prev === code ? null : prev));
+  }, []);
 
   const drawerItem = useMemo(
     () =>
@@ -181,6 +353,22 @@ export function App() {
     }, 40);
   };
 
+  const handleStoryJumpToHero = (target: StoryJumpTarget): void => {
+    setSelectedProvinceCode(target.provinceCode);
+    if (target.regionId) {
+      setSelectedRegions((prev) => ({
+        ...prev,
+        [target.provinceCode]: target.regionId!,
+      }));
+    }
+    setMode(target.mode);
+    animateKwhTo(target.kwh);
+    document.getElementById('curve')?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
+
   const topProvince = ranked[0];
   const bottomProvince = ranked[ranked.length - 1];
   const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
@@ -193,15 +381,59 @@ export function App() {
   const leadInsight = insights[0];
 
   return (
-    <div className="editorial-page">
+    <>
+      <AmbientPaperBackdrop />
+      <ChapterRuler />
+      <div className="editorial-page">
       <header className="editorial-nav-bar">
+        <div
+          className="scroll-progress-track"
+          aria-hidden="true"
+        >
+          <div
+            className="scroll-progress-bar"
+            data-testid="scroll-progress-bar"
+            data-progress={scrollProgress.toFixed(3)}
+            style={{ transform: `scaleX(${Math.max(0.04, scrollProgress).toFixed(4)})` }}
+          />
+        </div>
         <nav className="nav-full-container editorial-nav-inner" aria-label="主导航">
-          <a className="editorial-brand" href="#curve">
-            <span className="brand-vermilion-dot" aria-hidden="true" />
-            <span className="brand-title">中国 31 省电价观察</span>
-          </a>
+          <div className="editorial-brand-cluster">
+            <a
+              className="editorial-brand"
+              href="#curve"
+              onClick={(event) => {
+                if (showBackToTop) {
+                  event.preventDefault();
+                  window.scrollTo({
+                    top: 0,
+                    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                  });
+                }
+              }}
+            >
+              <span className="brand-vermilion-dot" aria-hidden="true" />
+              <span className="brand-title">中国 31 省电价观察</span>
+            </a>
+            <button
+              type="button"
+              className={`brand-back-top-btn${showBackToTop ? ' brand-back-top-visible' : ''}`}
+              data-testid="brand-back-to-top"
+              aria-hidden={!showBackToTop}
+              tabIndex={showBackToTop ? 0 : -1}
+              onClick={() =>
+                window.scrollTo({
+                  top: 0,
+                  behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                })
+              }
+            >
+              ↑ 回顶部
+            </button>
+          </div>
           <div className="editorial-nav-links">
             <a href="#curve">折线</a>
+            <a href="#story-reversal">机制反转</a>
             <a href="#ranking">31 省榜</a>
             <a href="#methodology">口径与来源</a>
           </div>
@@ -225,11 +457,13 @@ export function App() {
               provinces={provinces}
               selectedRegions={selectedRegions}
               selectedResult={selectedResult}
+              compareResult={compareResult}
               ranked={ranked}
               monthlyKwh={monthlyKwh}
               mode={mode}
               onChangeKwh={setKwhImmediate}
-              onSelectProvince={setSelectedProvinceCode}
+              onSelectProvince={handleSelectPrimaryProvince}
+              onDraggingChange={setIsCurveDragging}
             />
           </div>
 
@@ -263,12 +497,42 @@ export function App() {
                     type="button"
                     className="ink-province-btn"
                     data-testid="open-province-picker-btn"
-                    onClick={() => setPickerOpen(true)}
+                    onClick={() => setPickerMode('select')}
                   >
                     <span className="ink-btn-muted">选你的省份</span>
                     <span className="ink-btn-name">{selectedProvince.province}</span>
                     <span className="ink-btn-swap">换</span>
                   </button>
+
+                  {compareResult ? (
+                    <span className="compare-active-pill" data-testid="compare-active-pill">
+                      <button
+                        type="button"
+                        className="compare-active-change"
+                        onClick={() => setPickerMode('compare')}
+                      >
+                        PK {compareResult.province.province}
+                      </button>
+                      <button
+                        type="button"
+                        className="compare-active-clear"
+                        data-testid="compare-clear-btn"
+                        aria-label="取消双省对比"
+                        onClick={() => setCompareProvinceCode(null)}
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="editorial-pill compare-trigger-pill"
+                      data-testid="compare-picker-btn"
+                      onClick={() => setPickerMode('compare')}
+                    >
+                      + 对比另一省
+                    </button>
+                  )}
 
                   <div className="quick-prov-pills" aria-label="常用省份快选">
                     {QUICK_PROVINCES.map((code) => {
@@ -283,7 +547,7 @@ export function App() {
                           type="button"
                           data-quick-province={code}
                           className={`editorial-pill${active ? ' editorial-pill-active' : ''}`}
-                          onClick={() => setSelectedProvinceCode(code)}
+                          onClick={() => handleSelectPrimaryProvince(code)}
                         >
                           {prov.province}
                         </button>
@@ -397,17 +661,31 @@ export function App() {
           provinces={provinces}
           selectedRegions={selectedRegions}
           selected={selectedResult}
+          compareResult={compareResult}
+          compareCrossovers={compareCrossovers}
           topProvince={topProvince}
           bottomProvince={bottomProvince}
           monthlyKwh={monthlyKwh}
           mode={mode}
+          shareUrl={shareUrl}
           insights={insights}
+          isDragging={isCurveDragging}
+          isKwhTweening={isKwhTweening}
           onChangeKwh={setKwhImmediate}
+          onCancelKwhTween={settleKwhTween}
           onChangeMode={setMode}
-          onOpenProvincePicker={() => setPickerOpen(true)}
+          onOpenProvincePicker={() => setPickerMode('select')}
+          onOpenComparePicker={() => setPickerMode('compare')}
+          onClearCompare={() => setCompareProvinceCode(null)}
           onOpenShareCard={() => setShareModalOpen(true)}
+          onCopyShareLink={handleCopyShareLink}
           onOpenProvinceDetail={setDrawerProvinceCode}
           onApplyInsightAction={handleApplyInsightAction}
+        />
+
+        <StoryChapters
+          provinces={provinces}
+          onJumpToHero={handleStoryJumpToHero}
         />
 
         <RankingBoard
@@ -428,11 +706,24 @@ export function App() {
       </main>
 
       <ProvincePickerModal
-        open={pickerOpen}
+        open={pickerMode !== null}
         provinces={provinces}
-        selectedProvinceCode={selectedProvince.code}
-        onSelect={setSelectedProvinceCode}
-        onClose={() => setPickerOpen(false)}
+        selectedProvinceCode={
+          pickerMode === 'compare'
+            ? effectiveCompareCode ?? ''
+            : selectedProvince.code
+        }
+        disabledCode={pickerMode === 'compare' ? selectedProvince.code : undefined}
+        kicker={pickerMode === 'compare' ? '双省 PK 对比' : '31 省居民电价目录'}
+        title={pickerMode === 'compare' ? '选择要 PK 对比的省份' : '选择你的省份'}
+        onSelect={(code) => {
+          if (pickerMode === 'compare') {
+            setCompareProvinceCode(code);
+          } else {
+            handleSelectPrimaryProvince(code);
+          }
+        }}
+        onClose={() => setPickerMode(null)}
       />
 
       <ProvinceDrawer
@@ -442,7 +733,7 @@ export function App() {
         mode={mode}
         isSelectedProvince={drawerItem?.province.code === selectedProvince.code}
         onClose={() => setDrawerProvinceCode(null)}
-        onSelectAsMine={(code) => setSelectedProvinceCode(code)}
+        onSelectAsMine={handleSelectPrimaryProvince}
         onSelectRegion={handleSelectRegion}
       />
 
@@ -454,9 +745,24 @@ export function App() {
           monthlyKwh,
           mode,
           insight: insights[0],
+          shareUrl,
         }}
         onClose={() => setShareModalOpen(false)}
+        onCopyLink={handleCopyShareLink}
+        onNotify={showToast}
       />
-    </div>
+
+      {toastMessage && (
+        <div
+          className="app-toast"
+          role="status"
+          aria-live="polite"
+          data-testid="app-toast"
+        >
+          {toastMessage}
+        </div>
+      )}
+      </div>
+    </>
   );
 }

@@ -234,3 +234,77 @@ export function resolveCalloutLayout(
 
   return sorted;
 }
+
+export interface ProvinceCrossoverPoint {
+  kwh: number;
+  avgPrice: number;
+  overtakerCode: string;
+  overtakenCode: string;
+}
+
+export function computeProvinceCrossovers(
+  provA: ProvinceTariff,
+  regionAId: string | undefined,
+  provB: ProvinceTariff,
+  regionBId: string | undefined,
+  mode: CalculationMode,
+  xMax: number = DEFAULT_X_MAX,
+): ProvinceCrossoverPoint[] {
+  if (provA.code === provB.code) {
+    return [];
+  }
+  const gridSet = new Set<number>();
+  const step = xMax <= 1000 ? 5 : 10;
+  for (let k = 0; k <= xMax; k += step) {
+    gridSet.add(k);
+  }
+  gridSet.add(xMax);
+  for (const bp of extractMonthlyBreakpoints([provA, provB], xMax)) {
+    gridSet.add(bp);
+  }
+  const grid = Array.from(gridSet).sort((a, b) => a - b);
+
+  const diffAt = (kwh: number): number =>
+    calcProvinceBill(provA, kwh, mode, regionAId).avgPrice -
+    calcProvinceBill(provB, kwh, mode, regionBId).avgPrice;
+
+  const eps = 1e-7;
+  const crossings: ProvinceCrossoverPoint[] = [];
+  let prevK = grid[0];
+  let prevDiff = diffAt(prevK);
+
+  for (let i = 1; i < grid.length; i += 1) {
+    const curK = grid[i];
+    const curDiff = diffAt(curK);
+    const crossedUp = prevDiff < -eps && curDiff > eps;
+    const crossedDown = prevDiff > eps && curDiff < -eps;
+    if (crossedUp || crossedDown) {
+      let lo = prevK;
+      let hi = curK;
+      for (let iter = 0; iter < 18; iter += 1) {
+        const mid = (lo + hi) * 0.5;
+        const mDiff = diffAt(mid);
+        if ((crossedUp && mDiff < 0) || (crossedDown && mDiff > 0)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      const crossKwh = Math.round((lo + hi) * 0.5);
+      if (crossKwh > 0 && crossings.every((c) => Math.abs(c.kwh - crossKwh) >= 6)) {
+        crossings.push({
+          kwh: crossKwh,
+          avgPrice: calcProvinceBill(provA, crossKwh, mode, regionAId).avgPrice,
+          overtakerCode: crossedUp ? provA.code : provB.code,
+          overtakenCode: crossedUp ? provB.code : provA.code,
+        });
+      }
+    }
+    if (Math.abs(curDiff) > eps) {
+      prevK = curK;
+      prevDiff = curDiff;
+    }
+  }
+
+  return crossings;
+}

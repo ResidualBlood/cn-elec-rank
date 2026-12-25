@@ -14,11 +14,13 @@ import {
   getRegionCompactLabel,
   getTierColor,
 } from './format';
+import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
 import type {
   CalculationMode,
   DynamicInsight,
   RankedProvinceResult,
 } from './tariff-calc';
+import { DEFAULT_CANONICAL_URL } from './url-state';
 
 export interface ShareCardPayload {
   selected: RankedProvinceResult;
@@ -26,6 +28,7 @@ export interface ShareCardPayload {
   monthlyKwh: number;
   mode: CalculationMode;
   insight: DynamicInsight;
+  shareUrl?: string;
 }
 
 const CARD_WIDTH = 1080;
@@ -183,7 +186,7 @@ export function collectShareCardText(payload: ShareCardPayload): string {
   const { selected, ranked, monthlyKwh, mode, insight } = payload;
   const compRows = buildComparisonRows(ranked, selected);
   const parts: string[] = [
-    '中国省电价观察官方文件核验全年均摊月夏季冬季度元最贵省并列全国从到排序折合均价当前边际估算阶梯量与拆解同对比你数据看点不满一户表基础非峰谷',
+    '中国省电价观察官方文件核验全年均摊月夏季冬季度元最贵省并列全国从到排序折合均价当前边际估算阶梯量与拆解同对比你数据看点不满一户表基础非峰谷家在哪个扫码查一',
     selected.province.province,
     selected.province.area,
     selected.activeSeasonName,
@@ -595,6 +598,13 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   const calX = cxScale(monthlyKwh);
   const calY = cyScale(selected.avgPrice);
   ctx.save();
+  ctx.strokeStyle = 'rgba(24, 23, 20, 0.34)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(plotLeft, calY);
+  ctx.lineTo(plotRight, calY);
+  ctx.stroke();
+
   ctx.setLineDash([5, 4]);
   ctx.strokeStyle = 'rgba(24, 23, 20, 0.55)';
   ctx.lineWidth = 1.5;
@@ -775,8 +785,12 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   });
 
   const insY = compY + compH + gap;
-  const insH = Math.min(138, Math.max(114, 1364 - insY - 14));
-  drawRoundedRect(ctx, padX, insY, contentW, insH, 12);
+  const insH = Math.min(140, Math.max(120, 1364 - insY - 12));
+  const qrPanelW = 166;
+  const qrGap = 16;
+  const insW = contentW - qrPanelW - qrGap;
+
+  drawRoundedRect(ctx, padX, insY, insW, insH, 12);
   ctx.fillStyle = '#F3EFE6';
   ctx.fill();
 
@@ -788,27 +802,47 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.textBaseline = 'alphabetic';
   ctx.font = `600 18px ${SANS_FONT}`;
   ctx.fillStyle = '#C84B31';
-  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 26, insY + 30);
+  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 24, insY + 30);
 
   const fittedHeadline = fitFontSizeForSingleLine(
     ctx,
     insight.headline,
-    contentW - 52,
-    22,
-    17,
+    insW - 44,
+    21,
+    16,
     700,
     SERIF_FONT,
   );
   ctx.font = `700 ${fittedHeadline.size}px ${SERIF_FONT}`;
   ctx.fillStyle = '#1C1B18';
-  ctx.fillText(fittedHeadline.text, padX + 26, insY + 62);
+  ctx.fillText(fittedHeadline.text, padX + 24, insY + 61);
 
-  ctx.font = `400 18px ${SANS_FONT}`;
+  ctx.font = `400 17px ${SANS_FONT}`;
   ctx.fillStyle = '#534F47';
-  const detailLines = wrapTextLines(ctx, insight.detail, contentW - 52, 2);
+  const detailLines = wrapTextLines(ctx, insight.detail, insW - 44, 2);
   detailLines.forEach((line, idx) => {
-    ctx.fillText(line, padX + 26, insY + 92 + idx * 25);
+    ctx.fillText(line, padX + 24, insY + 90 + idx * 24);
   });
+
+  const qrPanelX = padX + insW + qrGap;
+  drawRoundedRect(ctx, qrPanelX, insY, qrPanelW, insH, 12);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.strokeStyle = '#E2DDD3';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const qrBoxSize = Math.min(102, insH - 30);
+  const qrX = Math.round(qrPanelX + (qrPanelW - qrBoxSize) * 0.5);
+  const qrY = Math.round(insY + 6);
+  const qrMatrix = generateQrMatrix(payload.shareUrl ?? DEFAULT_CANONICAL_URL);
+  drawQrOnCanvas(ctx, qrMatrix, qrX, qrY, qrBoxSize, '#1C1B18', '#FFFFFF', 2);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `500 12px ${SANS_FONT}`;
+  ctx.fillStyle = '#5E5A51';
+  ctx.fillText('你家在哪个省？扫码查一查', qrPanelX + qrPanelW * 0.5, insY + insH - 8);
 
   ctx.strokeStyle = '#E5E1D8';
   ctx.lineWidth = 1.5;

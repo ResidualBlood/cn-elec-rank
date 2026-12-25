@@ -11,6 +11,7 @@ import {
   formatYuan,
   getModeLabel,
 } from '../lib/format';
+import { generateQrMatrix } from '../lib/qr-code';
 import type {
   CalculationMode,
   ProvinceTariff,
@@ -25,6 +26,7 @@ interface LiveShareCardPreviewProps {
   bottomProvince: RankedProvinceResult;
   monthlyKwh: number;
   mode: CalculationMode;
+  shareUrl: string;
   onOpenShareCard: () => void;
 }
 
@@ -36,11 +38,13 @@ export function LiveShareCardPreview({
   bottomProvince,
   monthlyKwh,
   mode,
+  shareUrl,
   onOpenShareCard,
 }: LiveShareCardPreviewProps) {
   const uid = useId().replace(/:/g, '');
   const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
   const xMax = computeCurveXMax(monthlyKwh);
+  const qrMatrix = useMemo(() => generateQrMatrix(shareUrl), [shareUrl]);
 
   const curveData = useMemo(
     () => buildCurveDataset(provinces, mode, selectedRegions, xMax, true),
@@ -133,6 +137,8 @@ export function LiveShareCardPreview({
 
   const warmGradId = `mini-warm-${uid}`;
   const coolGradId = `mini-cool-${uid}`;
+  const warmDotsId = `mini-warm-dots-${uid}`;
+  const coolDotsId = `mini-cool-dots-${uid}`;
 
   return (
     <button
@@ -171,10 +177,30 @@ export function LiveShareCardPreview({
               <stop offset="52%" stopColor="#4B63BF" stopOpacity="0.32" />
               <stop offset="100%" stopColor="#3D52A8" stopOpacity="0.46" />
             </linearGradient>
+            <pattern id={warmDotsId} width="10" height="10" patternUnits="userSpaceOnUse">
+              <circle cx="2.5" cy="3" r="0.8" fill="#D84D30" fillOpacity="0.2" />
+              <circle cx="7.5" cy="7.5" r="0.65" fill="#F59E42" fillOpacity="0.24" />
+            </pattern>
+            <pattern id={coolDotsId} width="10" height="10" patternUnits="userSpaceOnUse">
+              <circle cx="3" cy="2.5" r="0.75" fill="#3D52A8" fillOpacity="0.18" />
+              <circle cx="8" cy="7.5" r="0.65" fill="#2A9D8F" fillOpacity="0.18" />
+            </pattern>
           </defs>
 
           <path d={upperRibbonD} fill={`url(#${warmGradId})`} />
+          <path d={upperRibbonD} fill={`url(#${warmDotsId})`} />
           <path d={lowerRibbonD} fill={`url(#${coolGradId})`} />
+          <path d={lowerRibbonD} fill={`url(#${coolDotsId})`} />
+
+          <line
+            x1={pad.left}
+            y1={cy}
+            x2={w - pad.right}
+            y2={cy}
+            stroke="#181714"
+            strokeOpacity="0.32"
+            strokeWidth="0.9"
+          />
 
           <g>
             {curveData.series.map((item) => {
@@ -243,9 +269,32 @@ export function LiveShareCardPreview({
         <p>{breakdownSummary}</p>
       </div>
 
-      <div className="live-card-footer">
-        <span>数据核验自 31 省发改委/电网官方文件</span>
-        <span className="tnum">2026-12</span>
+      <div className="live-card-footer live-card-footer-qr">
+        <div className="live-card-footer-meta">
+          <span>数据核验自 31 省发改委/电网官方文件</span>
+          <span className="tnum">2026-12 · 你家在哪个省？扫码查一查</span>
+        </div>
+        <div className="live-card-qr-box" data-testid="live-card-qr" aria-hidden="true">
+          <svg
+            viewBox={`-2 -2 ${qrMatrix.size + 4} ${qrMatrix.size + 4}`}
+            width="48"
+            height="48"
+            shapeRendering="crispEdges"
+          >
+            <rect
+              x="-2"
+              y="-2"
+              width={qrMatrix.size + 4}
+              height={qrMatrix.size + 4}
+              fill="#FFFFFF"
+            />
+            {qrMatrix.modules.map((row, r) =>
+              row.map((dark, c) =>
+                dark ? <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="#1C1B18" /> : null,
+              ),
+            )}
+          </svg>
+        </div>
       </div>
     </button>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ProvinceCrossoverPoint } from '../lib/curve-data';
 import {
   clampKwh,
   formatKwh,
@@ -16,24 +17,47 @@ import type {
   ProvinceTariff,
   RankedProvinceResult,
 } from '../lib/tariff-calc';
-import { useScrollReveal } from '../lib/useScrollReveal';
+import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
 import { LiveShareCardPreview } from './LiveShareCardPreview';
 
 interface EditorialStatementProps {
   provinces: readonly ProvinceTariff[];
   selectedRegions: Readonly<Record<string, string>>;
   selected: RankedProvinceResult;
+  compareResult: RankedProvinceResult | null;
+  compareCrossovers: readonly ProvinceCrossoverPoint[];
   topProvince: RankedProvinceResult;
   bottomProvince: RankedProvinceResult;
   monthlyKwh: number;
   mode: CalculationMode;
+  shareUrl: string;
   insights: readonly DynamicInsight[];
+  isDragging: boolean;
+  isKwhTweening: boolean;
   onChangeKwh: (kwh: number) => void;
+  onCancelKwhTween: () => void;
   onChangeMode: (mode: CalculationMode) => void;
   onOpenProvincePicker: () => void;
+  onOpenComparePicker: () => void;
+  onClearCompare: () => void;
   onOpenShareCard: () => void;
+  onCopyShareLink: () => void;
   onOpenProvinceDetail: (code: string) => void;
   onApplyInsightAction: (action: InsightAction) => void;
+}
+
+interface AnimatedMetrics {
+  monthlyBill: number;
+  avgPrice: number;
+  marginalPrice: number;
+  annualBill: number;
+}
+
+const METRIC_TWEEN_MS = 240;
+
+function easeOutCubic(progress: number): number {
+  const inv = 1 - progress;
+  return 1 - inv * inv * inv;
 }
 
 const MODE_OPTIONS: Array<{ value: CalculationMode; label: string }> = [
@@ -46,21 +70,107 @@ export function EditorialStatement({
   provinces,
   selectedRegions,
   selected,
+  compareResult,
+  compareCrossovers,
   topProvince,
   bottomProvince,
   monthlyKwh,
   mode,
+  shareUrl,
   insights,
+  isDragging,
+  isKwhTweening,
   onChangeKwh,
+  onCancelKwhTween,
   onChangeMode,
   onOpenProvincePicker,
+  onOpenComparePicker,
+  onClearCompare,
   onOpenShareCard,
+  onCopyShareLink,
   onOpenProvinceDetail,
   onApplyInsightAction,
 }: EditorialStatementProps) {
   const [kwhDraft, setKwhDraft] = useState<string>(String(monthlyKwh));
+  const [displayMetrics, setDisplayMetrics] = useState<AnimatedMetrics>(() => ({
+    monthlyBill: selected.monthlyBill,
+    avgPrice: selected.avgPrice,
+    marginalPrice: selected.marginalPrice,
+    annualBill: selected.annualBill,
+  }));
+  const displayMetricsRef = useRef<AnimatedMetrics>(displayMetrics);
+  const metricRafRef = useRef<number | null>(null);
+  const isInputFocusedRef = useRef<boolean>(false);
   const spreadRef = useRef<HTMLDivElement | null>(null);
   const spreadRevealed = useScrollReveal(spreadRef);
+
+  useEffect(() => {
+    if (metricRafRef.current !== null) {
+      window.cancelAnimationFrame(metricRafRef.current);
+      metricRafRef.current = null;
+    }
+
+    const target: AnimatedMetrics = {
+      monthlyBill: selected.monthlyBill,
+      avgPrice: selected.avgPrice,
+      marginalPrice: selected.marginalPrice,
+      annualBill: selected.annualBill,
+    };
+    const start = displayMetricsRef.current;
+
+    const unchanged =
+      Math.abs(start.monthlyBill - target.monthlyBill) < 1e-6 &&
+      Math.abs(start.avgPrice - target.avgPrice) < 1e-6 &&
+      Math.abs(start.marginalPrice - target.marginalPrice) < 1e-6 &&
+      Math.abs(start.annualBill - target.annualBill) < 1e-6;
+
+    if (unchanged || isDragging || isKwhTweening || prefersReducedMotion()) {
+      displayMetricsRef.current = target;
+      setDisplayMetrics(target);
+      return;
+    }
+
+    let startTime: number | null = null;
+    const step = (now: number): void => {
+      if (startTime === null) {
+        startTime = now - 16;
+      }
+      const progress = Math.min(1, Math.max(0, (now - startTime) / METRIC_TWEEN_MS));
+      const eased = easeOutCubic(progress);
+      const next: AnimatedMetrics =
+        progress >= 1
+          ? target
+          : {
+              monthlyBill: start.monthlyBill + (target.monthlyBill - start.monthlyBill) * eased,
+              avgPrice: start.avgPrice + (target.avgPrice - start.avgPrice) * eased,
+              marginalPrice:
+                start.marginalPrice + (target.marginalPrice - start.marginalPrice) * eased,
+              annualBill: start.annualBill + (target.annualBill - start.annualBill) * eased,
+            };
+      displayMetricsRef.current = next;
+      setDisplayMetrics(next);
+      if (progress < 1) {
+        metricRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        metricRafRef.current = null;
+      }
+    };
+
+    metricRafRef.current = window.requestAnimationFrame(step);
+    return () => {
+      if (metricRafRef.current !== null) {
+        window.cancelAnimationFrame(metricRafRef.current);
+        metricRafRef.current = null;
+      }
+    };
+  }, [
+    isDragging,
+    isKwhTweening,
+    selected.annualBill,
+    selected.avgPrice,
+    selected.marginalPrice,
+    selected.monthlyBill,
+  ]);
 
   useEffect(() => {
     setKwhDraft((prev) => {
@@ -70,9 +180,17 @@ export function EditorialStatement({
       if (prev !== '' && Number.isFinite(Number(prev)) && clampKwh(Number(prev)) === monthlyKwh) {
         return prev;
       }
+      if (isInputFocusedRef.current) {
+        return prev;
+      }
       return String(monthlyKwh);
     });
   }, [monthlyKwh]);
+
+  const handleNumericFocus = (): void => {
+    isInputFocusedRef.current = true;
+    onCancelKwhTween();
+  };
 
   const handleNumericInput = (raw: string): void => {
     const parsed = parseKwhInput(raw);
@@ -81,6 +199,7 @@ export function EditorialStatement({
   };
 
   const handleNumericBlur = (): void => {
+    isInputFocusedRef.current = false;
     setKwhDraft(String(monthlyKwh));
   };
 
@@ -151,6 +270,7 @@ export function EditorialStatement({
                     inputMode="decimal"
                     value={kwhDraft}
                     style={{ width: `${inputChars + 1.1}ch` }}
+                    onFocus={handleNumericFocus}
                     onChange={(event) => handleNumericInput(event.target.value)}
                     onBlur={handleNumericBlur}
                     className="inline-kwh-input tnum"
@@ -161,7 +281,10 @@ export function EditorialStatement({
               </span>
             </div>
 
-            {(hasMultiRegion || selected.isAnnualProrated || selected.isReverseTierActive) && (
+            {(hasMultiRegion ||
+              selected.isAnnualProrated ||
+              selected.isReverseTierActive ||
+              compareResult) && (
               <div className="statement-meta-pills">
                 {hasMultiRegion && (
                   <span className="meta-note-pill">
@@ -176,13 +299,28 @@ export function EditorialStatement({
                     {reversePillText}
                   </span>
                 )}
+                {compareResult && (
+                  <span className="meta-pk-pill">
+                    <span>
+                      PK 对比：{formatProvinceWithRegion(compareResult.province.province, compareResult.region)}
+                    </span>
+                    <button
+                      type="button"
+                      className="meta-pk-clear-btn"
+                      aria-label="取消双省对比"
+                      onClick={onClearCompare}
+                    >
+                      ✕
+                    </button>
+                  </span>
+                )}
               </div>
             )}
 
             <div className="giant-result-block">
               <div className="giant-result-line tnum">
                 <span className="giant-result-amount" data-testid="hero-monthly-bill">
-                  ¥{formatYuan(selected.monthlyBill)}
+                  ¥{formatYuan(displayMetrics.monthlyBill)}
                 </span>
                 <span className="giant-result-rank" data-testid="hero-rank">
                   {isAllTied ? '/ 月 · 31 省并列' : `/ 月 · 排第 ${selected.rank} 贵`}
@@ -192,11 +330,11 @@ export function EditorialStatement({
 
             <div className="editorial-sentences">
               <p>
-                折合每度 <span className="editorial-num tnum">{formatPrice(selected.avgPrice)}</span>{' '}
+                折合每度 <span className="editorial-num tnum">{formatPrice(displayMetrics.avgPrice)}</span>{' '}
                 元，当前边际电价{' '}
-                <span className="editorial-num tnum">{formatPrice(selected.marginalPrice)}</span>{' '}
+                <span className="editorial-num tnum">{formatPrice(displayMetrics.marginalPrice)}</span>{' '}
                 元/度，一年约{' '}
-                <span className="editorial-num tnum">¥{formatYuan(selected.annualBill)}</span>。
+                <span className="editorial-num tnum">¥{formatYuan(displayMetrics.annualBill)}</span>。
               </p>
 
               <p data-testid="hero-bill-diff">
@@ -263,6 +401,62 @@ export function EditorialStatement({
                 )}
               </p>
 
+              {compareResult && (
+                <p className="pk-statement-line" data-testid="pk-comparison-summary">
+                  {(() => {
+                    const diffM = selected.monthlyBill - compareResult.monthlyBill;
+                    const diffY = selected.annualBill - compareResult.annualBill;
+                    const cmpLabel = formatProvinceWithRegion(
+                      compareResult.province.province,
+                      compareResult.region,
+                    );
+                    const firstCross = compareCrossovers[0];
+                    const crossText = firstCross
+                      ? `；两省在 ${firstCross.kwh} 度发生交叉（${
+                          firstCross.overtakerCode === selected.province.code
+                            ? selected.province.province
+                            : compareResult.province.province
+                        }反超${
+                          firstCross.overtakenCode === selected.province.code
+                            ? selected.province.province
+                            : compareResult.province.province
+                        }）`
+                      : '；0°–1000° 区间内两省走势无交叉';
+                    if (Math.abs(diffM) < 0.005) {
+                      return (
+                        <>
+                          双省 PK：与{cmpLabel}当前电费持平（均约{' '}
+                          <span className="editorial-num tnum">
+                            ¥{formatYuan(selected.monthlyBill)}
+                          </span>
+                          /月）{crossText}。
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        双省 PK：相比{cmpLabel}（
+                        <span className="editorial-num tnum">
+                          ¥{formatYuan(compareResult.monthlyBill)}
+                        </span>
+                        /月），{selected.province.province}每月
+                        {diffM > 0 ? '多花 ' : '少花 '}
+                        <span
+                          className={
+                            diffM > 0 ? 'editorial-num-vermilion tnum' : 'editorial-num-jade tnum'
+                          }
+                        >
+                          ¥{formatYuan(Math.abs(diffM))}
+                        </span>
+                        ，一年相差{' '}
+                        <span className="editorial-num tnum">¥{formatYuan(Math.abs(diffY))}</span>
+                        {crossText}。
+                      </>
+                    );
+                  })()}
+                </p>
+              )}
+
               {insights.length > 0 && (
                 <div className="editorial-insights-strip" aria-label="动态电价观察">
                   {insights.map((item) => (
@@ -314,6 +508,24 @@ export function EditorialStatement({
 
               <button
                 type="button"
+                className="editorial-pill"
+                data-testid="statement-copy-link-btn"
+                onClick={onCopyShareLink}
+              >
+                复制此页链接
+              </button>
+
+              <button
+                type="button"
+                className="editorial-pill"
+                data-testid="statement-compare-btn"
+                onClick={compareResult ? onClearCompare : onOpenComparePicker}
+              >
+                {compareResult ? `清除 PK (${compareResult.province.province})` : '+ 对比另一省'}
+              </button>
+
+              <button
+                type="button"
                 className="editorial-link-btn"
                 data-testid="open-selected-detail-btn"
                 onClick={() => onOpenProvinceDetail(selected.province.code)}
@@ -336,6 +548,7 @@ export function EditorialStatement({
               bottomProvince={bottomProvince}
               monthlyKwh={monthlyKwh}
               mode={mode}
+              shareUrl={shareUrl}
               onOpenShareCard={onOpenShareCard}
             />
             <p className="live-card-caption">

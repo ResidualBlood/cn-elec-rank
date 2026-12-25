@@ -11,6 +11,8 @@ interface ShareCardModalProps {
   open: boolean;
   payload: ShareCardPayload;
   onClose: () => void;
+  onCopyLink: () => void;
+  onNotify?: (message: string) => void;
 }
 
 const FONT_WAIT_TIMEOUT_MS = 1200;
@@ -38,7 +40,13 @@ async function waitForCardFonts(sampleText: string): Promise<void> {
   ]);
 }
 
-export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) {
+export function ShareCardModal({
+  open,
+  payload,
+  onClose,
+  onCopyLink,
+  onNotify,
+}: ShareCardModalProps) {
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
@@ -87,6 +95,7 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    onNotify?.('高清海报已保存');
   };
 
   const handleCopyText = async (): Promise<void> => {
@@ -94,6 +103,7 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      onNotify?.('已复制文字摘要');
     } catch {
       const textarea = document.createElement('textarea');
       textarea.value = text;
@@ -104,6 +114,7 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
       document.execCommand('copy');
       document.body.removeChild(textarea);
       setCopied(true);
+      onNotify?.('已复制文字摘要');
     }
   };
 
@@ -161,6 +172,14 @@ export function ShareCardModal({ open, payload, onClose }: ShareCardModalProps) 
             onClick={handleDownload}
           >
             下载高清图片 (PNG)
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            data-testid="modal-copy-link-btn"
+            onClick={onCopyLink}
+          >
+            复制此页链接
           </button>
           <button type="button" className="ghost-btn" onClick={handleCopyText}>
             {copied ? '已复制文字摘要 ✓' : '复制文字摘要'}
