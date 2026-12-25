@@ -1,4 +1,8 @@
-import { buildCurveDataset, computeCurveXMax } from './curve-data';
+import {
+  buildCurveDataset,
+  computeCurveEnvelope,
+  computeCurveXMax,
+} from './curve-data';
 import {
   formatKwh,
   formatPrice,
@@ -30,7 +34,7 @@ const TIE_EPSILON = 1e-9;
 const SANS_FONT =
   '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif';
 const SERIF_FONT =
-  '"Noto Serif SC", "Songti SC", "STSong", "SimSun", "Source Han Serif SC", Georgia, serif';
+  '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "PingFang SC", "Microsoft YaHei", Georgia, serif';
 const MONO_FONT =
   '"JetBrains Mono", "PingFang SC", "Noto Sans SC", ui-monospace, Menlo, Consolas, monospace';
 
@@ -363,11 +367,14 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   const gap = isCompact ? 18 : 22;
   const curvePanelY = metricsY + 62;
   const curvePanelH = isCompact ? 228 : 240;
-  drawRoundedRect(ctx, padX, curvePanelY, contentW, curvePanelH, 16);
-  ctx.fillStyle = '#FDFBF7';
-  ctx.fill();
+
   ctx.strokeStyle = '#E5E1D8';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padX, curvePanelY);
+  ctx.lineTo(CARD_WIDTH - padX, curvePanelY);
+  ctx.moveTo(padX, curvePanelY + curvePanelH);
+  ctx.lineTo(CARD_WIDTH - padX, curvePanelY + curvePanelH);
   ctx.stroke();
 
   const provinces = ranked.map((r) => r.province);
@@ -377,25 +384,26 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   }
   const xMax = computeCurveXMax(monthlyKwh);
   const curveData = buildCurveDataset(provinces, mode, regionsMap, xMax, true);
+  const envelope = computeCurveEnvelope(curveData);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.font = `600 20px ${SANS_FONT}`;
   ctx.fillStyle = '#1C1B18';
-  ctx.fillText(`31 省折合均价曲线（0°–${curveData.xMax}°）`, padX + 28, curvePanelY + 34);
+  ctx.fillText(`31 省折合均价曲线（0°–${curveData.xMax}°）`, padX + 4, curvePanelY + 32);
 
   ctx.textAlign = 'right';
   ctx.font = `500 18px ${MONO_FONT}`;
   ctx.fillStyle = '#6B675E';
   ctx.fillText(
     `${cardProvinceName} ${formatPrice(selected.avgPrice)} 元/度`,
-    CARD_WIDTH - padX - 28,
-    curvePanelY + 34,
+    CARD_WIDTH - padX - 4,
+    curvePanelY + 32,
   );
 
-  const plotLeft = padX + 72;
-  const plotRight = CARD_WIDTH - padX - 30;
-  const plotTop = curvePanelY + 52;
+  const plotLeft = padX + 54;
+  const plotRight = CARD_WIDTH - padX - 8;
+  const plotTop = curvePanelY + 50;
   const plotBottom = curvePanelY + curvePanelH - 36;
   const plotW = plotRight - plotLeft;
   const plotH = plotBottom - plotTop;
@@ -408,14 +416,19 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     return plotTop + plotH - ((clamped - curveData.yMin) / span) * plotH;
   };
 
-  curveData.yTicks.forEach((tick) => {
+  curveData.yTicks.forEach((tick, idx) => {
     const py = cyScale(tick);
-    ctx.strokeStyle = '#EAE6DC';
+    ctx.save();
+    if (idx > 0) {
+      ctx.setLineDash([3, 4]);
+    }
+    ctx.strokeStyle = '#E4DFD4';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(plotLeft, py);
     ctx.lineTo(plotRight, py);
     ctx.stroke();
+    ctx.restore();
 
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
@@ -437,6 +450,48 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   const selectedSeries =
     curveData.series.find((s) => s.province.code === selected.province.code) ?? curveData.series[0];
 
+  const drawStippleDots = (color: string, seedOffset: number): void => {
+    ctx.fillStyle = color;
+    let s = seedOffset;
+    const stepX = 11;
+    const stepY = 9;
+    for (let x = plotLeft; x <= plotRight; x += stepX) {
+      for (let y = plotTop; y <= plotBottom; y += stepY) {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        const jx = ((s & 255) / 255 - 0.5) * 8;
+        const jy = (((s >>> 8) & 255) / 255 - 0.5) * 7;
+        const r = 0.7 + (((s >>> 16) & 255) / 255) * 0.85;
+        ctx.fillRect(x + jx, y + jy, r, r);
+      }
+    }
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  envelope.forEach((pt, idx) => {
+    const px = cxScale(pt.kwh);
+    const py = cyScale(pt.upperPrice);
+    if (idx === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  });
+  for (let i = selectedSeries.points.length - 1; i >= 0; i -= 1) {
+    const pt = selectedSeries.points[i];
+    ctx.lineTo(cxScale(pt.kwh), cyScale(pt.avgPrice));
+  }
+  ctx.closePath();
+  const aboveGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
+  aboveGrad.addColorStop(0, 'rgba(217, 93, 57, 0.28)');
+  aboveGrad.addColorStop(0.55, 'rgba(230, 131, 92, 0.17)');
+  aboveGrad.addColorStop(1, 'rgba(242, 179, 143, 0.06)');
+  ctx.fillStyle = aboveGrad;
+  ctx.fill();
+  ctx.clip();
+  drawStippleDots('rgba(196, 70, 40, 0.16)', 137);
+  ctx.restore();
+
   ctx.save();
   ctx.beginPath();
   selectedSeries.points.forEach((pt, idx) => {
@@ -448,33 +503,19 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
       ctx.lineTo(px, py);
     }
   });
-  ctx.lineTo(plotRight, plotTop);
-  ctx.lineTo(plotLeft, plotTop);
-  ctx.closePath();
-  const aboveGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-  aboveGrad.addColorStop(0, 'rgba(200, 75, 49, 0.14)');
-  aboveGrad.addColorStop(1, 'rgba(200, 75, 49, 0.01)');
-  ctx.fillStyle = aboveGrad;
-  ctx.fill();
-
-  ctx.beginPath();
-  selectedSeries.points.forEach((pt, idx) => {
-    const px = cxScale(pt.kwh);
-    const py = cyScale(pt.avgPrice);
-    if (idx === 0) {
-      ctx.moveTo(px, py);
-    } else {
-      ctx.lineTo(px, py);
-    }
-  });
-  ctx.lineTo(plotRight, plotBottom);
-  ctx.lineTo(plotLeft, plotBottom);
+  for (let i = envelope.length - 1; i >= 0; i -= 1) {
+    const pt = envelope[i];
+    ctx.lineTo(cxScale(pt.kwh), cyScale(pt.lowerPrice));
+  }
   ctx.closePath();
   const belowGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-  belowGrad.addColorStop(0, 'rgba(74, 111, 165, 0.01)');
-  belowGrad.addColorStop(1, 'rgba(74, 111, 165, 0.11)');
+  belowGrad.addColorStop(0, 'rgba(109, 140, 184, 0.09)');
+  belowGrad.addColorStop(0.55, 'rgba(79, 109, 154, 0.20)');
+  belowGrad.addColorStop(1, 'rgba(59, 87, 132, 0.28)');
   ctx.fillStyle = belowGrad;
   ctx.fill();
+  ctx.clip();
+  drawStippleDots('rgba(56, 86, 132, 0.15)', 293);
   ctx.restore();
 
   curveData.series.forEach((seriesItem) => {
@@ -483,6 +524,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     }
     const avgNow = currentAvgMap.get(seriesItem.province.code) ?? seriesItem.endAvgPrice;
     const isTibet = seriesItem.province.code === 'XZ';
+    const isXinjiang = seriesItem.province.code === 'XJ';
+    const isSpecial = isTibet || isXinjiang;
     const isAbove = avgNow > selected.avgPrice + 1e-9;
     ctx.beginPath();
     seriesItem.points.forEach((pt, idx) => {
@@ -494,12 +537,12 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
         ctx.lineTo(px, py);
       }
     });
-    ctx.strokeStyle = isTibet
-      ? 'rgba(42, 140, 130, 0.72)'
+    ctx.strokeStyle = isSpecial
+      ? 'rgba(30, 138, 126, 0.78)'
       : isAbove
-        ? 'rgba(200, 75, 49, 0.32)'
-        : 'rgba(74, 111, 165, 0.30)';
-    ctx.lineWidth = isTibet && mode === 'summer_jul' ? 2.2 : 1.5;
+        ? 'rgba(217, 93, 57, 0.54)'
+        : 'rgba(79, 109, 154, 0.44)';
+    ctx.lineWidth = isTibet && mode === 'summer_jul' ? 2.3 : isSpecial ? 1.8 : 1.45;
     ctx.lineJoin = 'round';
     ctx.stroke();
   });
@@ -514,8 +557,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
       ctx.lineTo(px, py);
     }
   });
-  ctx.strokeStyle = '#1C1B18';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = '#181714';
+  ctx.lineWidth = 3.4;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.stroke();
@@ -524,8 +567,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   const calY = cyScale(selected.avgPrice);
   ctx.save();
   ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = '#C84B31';
-  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = 'rgba(24, 23, 20, 0.55)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(calX, plotTop - 4);
   ctx.lineTo(calX, plotBottom + 2);
@@ -533,12 +576,23 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.restore();
 
   ctx.beginPath();
-  ctx.arc(calX, calY, 7, 0, Math.PI * 2);
-  ctx.fillStyle = '#C84B31';
+  ctx.arc(calX, calY, 15, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(24, 23, 20, 0.25)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(calX, calY, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.strokeStyle = '#FDFBF7';
+  ctx.strokeStyle = '#181714';
   ctx.lineWidth = 2.6;
   ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(calX, calY, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#C84B31';
+  ctx.fill();
 
   const tierY = curvePanelY + curvePanelH + gap;
   const rowStepLegend = isCompact ? 32 : 36;

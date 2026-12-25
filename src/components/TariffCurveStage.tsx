@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   buildCurveDataset,
+  computeCurveEnvelope,
   computeCurveXMax,
   DEFAULT_X_MAX,
   resolveCalloutLayout,
@@ -40,6 +41,8 @@ interface HoverInfo {
   y: number;
 }
 
+const DIAL_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+
 export function TariffCurveStage({
   provinces,
   selectedRegions,
@@ -50,6 +53,7 @@ export function TariffCurveStage({
   onChangeKwh,
   onSelectProvince,
 }: TariffCurveStageProps) {
+  const uid = useId().replace(/:/g, '');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragStateRef = useRef<{
@@ -74,9 +78,10 @@ export function TariffCurveStage({
     curveCode: null,
   });
 
-  const [containerWidth, setContainerWidth] = useState<number>(1120);
+  const [containerWidth, setContainerWidth] = useState<number>(1440);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isNearCaliper, setIsNearCaliper] = useState<boolean>(false);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -99,6 +104,7 @@ export function TariffCurveStage({
   }, []);
 
   const isCompact = containerWidth < 680;
+  const isWideDesktop = containerWidth >= 1080;
   const xMax = isDragging
     ? dragStateRef.current.lockedXMax
     : computeCurveXMax(monthlyKwh);
@@ -107,34 +113,90 @@ export function TariffCurveStage({
     () => buildCurveDataset(provinces, mode, selectedRegions, xMax, isCompact),
     [provinces, mode, selectedRegions, xMax, isCompact],
   );
+  const envelope = useMemo(() => computeCurveEnvelope(curveData), [curveData]);
 
   const svgWidth = Math.max(320, containerWidth);
-  const svgHeight = isCompact ? 268 : 400;
+  const svgHeight = isCompact
+    ? 284
+    : containerWidth >= 1560
+      ? 584
+      : isWideDesktop
+        ? 544
+        : 420;
+
   const pad = isCompact
-    ? { left: 38, right: 16, top: 44, bottom: 44 }
-    : { left: 50, right: 158, top: 40, bottom: 48 };
+    ? { left: 36, right: 16, top: 44, bottom: 42 }
+    : isWideDesktop
+      ? {
+          left: 52,
+          right: 158,
+          top: containerWidth >= 1560 ? 128 : 114,
+          bottom: 46,
+        }
+      : { left: 50, right: 148, top: 44, bottom: 46 };
+
   const plotW = Math.max(120, svgWidth - pad.left - pad.right);
   const plotH = Math.max(120, svgHeight - pad.top - pad.bottom);
+  const plotLeft = pad.left;
+  const plotRight = pad.left + plotW;
+  const plotTop = pad.top;
+  const plotBottom = pad.top + plotH;
+
+  const titleClearBottom = isWideDesktop ? (containerWidth >= 1560 ? 212 : 194) : 0;
+  const titleClearRight = isWideDesktop ? Math.min(plotRight - 140, Math.max(660, svgWidth * 0.47)) : 0;
 
   const xScale = (kwh: number): number =>
-    pad.left + (Math.max(0, Math.min(curveData.xMax, kwh)) / curveData.xMax) * plotW;
+    plotLeft + (Math.max(0, Math.min(curveData.xMax, kwh)) / curveData.xMax) * plotW;
 
   const yScale = (price: number): number => {
     const span = Math.max(0.05, curveData.yMax - curveData.yMin);
     const clamped = Math.max(curveData.yMin, Math.min(curveData.yMax, price));
-    return pad.top + plotH - ((clamped - curveData.yMin) / span) * plotH;
+    return plotTop + plotH - ((clamped - curveData.yMin) / span) * plotH;
   };
 
-  const buildPath = (seriesItem: ProvinceCurveSeries): string => {
-    return seriesItem.points
-      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.avgPrice).toFixed(1)}`)
+  const buildPath = (seriesItem: ProvinceCurveSeries): string =>
+    seriesItem.points
+      .map(
+        (pt, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.avgPrice).toFixed(1)}`,
+      )
       .join(' ');
-  };
 
   const selectedCode = selectedResult.province.code;
   const selectedSeries =
     curveData.series.find((item) => item.province.code === selectedCode) ?? curveData.series[0];
-  const selectedPathD = buildPath(selectedSeries);
+  const selectedPathD = useMemo(
+    () => buildPath(selectedSeries),
+    [selectedSeries, svgWidth, svgHeight, curveData.xMax, curveData.yMin, curveData.yMax],
+  );
+
+  const { upperRibbonD, lowerRibbonD, upperEdgeD, lowerEdgeD } = useMemo(() => {
+    const upFwd = envelope.map(
+      (pt, idx) =>
+        `${idx === 0 ? 'M' : 'L'} ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.upperPrice).toFixed(1)}`,
+    );
+    const lowFwd = envelope.map(
+      (pt, idx) =>
+        `${idx === 0 ? 'M' : 'L'} ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.lowerPrice).toFixed(1)}`,
+    );
+    const selFwd = selectedSeries.points.map(
+      (pt, idx) =>
+        `${idx === 0 ? 'M' : 'L'} ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.avgPrice).toFixed(1)}`,
+    );
+    const selRev = [...selectedSeries.points]
+      .reverse()
+      .map((pt) => `L ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.avgPrice).toFixed(1)}`);
+    const lowRev = [...envelope]
+      .reverse()
+      .map((pt) => `L ${xScale(pt.kwh).toFixed(1)} ${yScale(pt.lowerPrice).toFixed(1)}`);
+
+    return {
+      upperRibbonD: `${upFwd.join(' ')} ${selRev.join(' ')} Z`,
+      lowerRibbonD: `${selFwd.join(' ')} ${lowRev.join(' ')} Z`,
+      upperEdgeD: upFwd.join(' '),
+      lowerEdgeD: lowFwd.join(' '),
+    };
+  }, [envelope, selectedSeries, svgWidth, svgHeight, curveData.xMax, curveData.yMin, curveData.yMax]);
 
   const currentPriceByCode = useMemo(() => {
     const map = new Map<string, number>();
@@ -145,13 +207,6 @@ export function TariffCurveStage({
   }, [ranked]);
 
   const selectedCurrentAvg = selectedResult.avgPrice;
-  const plotLeft = pad.left;
-  const plotRight = pad.left + plotW;
-  const plotTop = pad.top;
-  const plotBottom = pad.top + plotH;
-
-  const washAboveD = `${selectedPathD} L ${plotRight.toFixed(1)} ${plotTop.toFixed(1)} L ${plotLeft.toFixed(1)} ${plotTop.toFixed(1)} Z`;
-  const washBelowD = `${selectedPathD} L ${plotRight.toFixed(1)} ${plotBottom.toFixed(1)} L ${plotLeft.toFixed(1)} ${plotBottom.toFixed(1)} Z`;
 
   const callouts = useMemo(() => {
     if (isCompact) {
@@ -197,16 +252,27 @@ export function TariffCurveStage({
           tone,
         };
       }),
-      plotTop + 8,
+      plotTop + 10,
       plotBottom - 4,
-      19,
+      20,
     );
-  }, [curveData.series, isCompact, mode, plotBottom, plotTop, selectedCode, selectedSeries]);
+  }, [curveData.series, isCompact, mode, plotBottom, plotTop, selectedCode, selectedSeries, svgHeight]);
 
   const caliperX = xScale(monthlyKwh);
   const caliperY = yScale(selectedCurrentAvg);
+  const knobR = isCompact ? 14 : 17;
+  const dialOuterR = isCompact ? 22 : 28;
+  const dialTickInnerR = isCompact ? 19.2 : 24.5;
   const pillText = `${formatKwh(monthlyKwh)} 度/月`;
-  const pillW = Math.max(88, pillText.length * 9 + 28);
+  const pillW = Math.max(96, pillText.length * 8.6 + 34);
+  const pillH = isCompact ? 24 : 26;
+  const pillOffset = isCompact ? 38 : 48;
+  const pillBelowY = caliperY + pillOffset;
+  const pillAboveY = caliperY - pillOffset;
+  const shouldFlipPillAbove = pillBelowY + pillH / 2 > plotBottom - 8;
+  const pillY = shouldFlipPillAbove
+    ? Math.max(plotTop + pillH / 2 + 4, pillAboveY)
+    : pillBelowY;
   const pillCenterX = Math.max(
     plotLeft + pillW / 2,
     Math.min(plotRight - pillW / 2, caliperX),
@@ -287,6 +353,15 @@ export function TariffCurveStage({
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
     const drag = dragStateRef.current;
     if (!drag.active || drag.pointerId !== event.pointerId) {
+      if (!isCompact && event.pointerType === 'mouse') {
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          const lx = ((event.clientX - rect.left) / rect.width) * svgWidth;
+          const ly = ((event.clientY - rect.top) / rect.height) * svgHeight;
+          const dist = Math.hypot(lx - caliperX, ly - caliperY);
+          setIsNearCaliper(dist <= 36);
+        }
+      }
       return;
     }
     const dx = event.clientX - drag.startX;
@@ -394,6 +469,20 @@ export function TariffCurveStage({
     });
   };
 
+  const warmGradId = `env-warm-${uid}`;
+  const coolGradId = `env-cool-${uid}`;
+  const warmGrainId = `stipple-warm-${uid}`;
+  const coolGrainId = `stipple-cool-${uid}`;
+  const haloGradId = `caliper-halo-${uid}`;
+  const knobShadowId = `caliper-shadow-${uid}`;
+  const pillShadowId = `pill-shadow-${uid}`;
+
+  const topAxisY = yScale(curveData.yTicks[curveData.yTicks.length - 1]);
+  const firstClearYTick = curveData.yTicks
+    .slice()
+    .reverse()
+    .find((tick) => yScale(tick) >= titleClearBottom);
+
   return (
     <div className="curve-stage-wrap" ref={containerRef}>
       {isCompact && (
@@ -427,67 +516,148 @@ export function TariffCurveStage({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
           onKeyDown={handleKeyDown}
-          onMouseLeave={() => setHoverInfo(null)}
+          onMouseLeave={() => {
+            setHoverInfo(null);
+            setIsNearCaliper(false);
+          }}
         >
           <defs>
-            <linearGradient id="wash-above-grad" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#C84B31" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="#C84B31" stopOpacity="0.01" />
+            <linearGradient id={warmGradId} x1="0" x2="0.15" y1="0" y2="1">
+              <stop offset="0%" stopColor="#D95D39" stopOpacity="0.38" />
+              <stop offset="52%" stopColor="#E6835C" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#F2B38F" stopOpacity="0.10" />
             </linearGradient>
-            <linearGradient id="wash-below-grad" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#4A6FA5" stopOpacity="0.01" />
-              <stop offset="100%" stopColor="#4A6FA5" stopOpacity="0.13" />
+
+            <linearGradient id={coolGradId} x1="0" x2="0.1" y1="0" y2="1">
+              <stop offset="0%" stopColor="#6D8CB8" stopOpacity="0.08" />
+              <stop offset="52%" stopColor="#4F6D9A" stopOpacity="0.17" />
+              <stop offset="100%" stopColor="#3B5784" stopOpacity="0.24" />
             </linearGradient>
+
+            <filter
+              id={warmGrainId}
+              x="0%"
+              y="0%"
+              width="100%"
+              height="100%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.72"
+                numOctaves="3"
+                seed="11"
+                stitchTiles="stitch"
+                result="noise"
+              />
+              <feColorMatrix
+                type="matrix"
+                in="noise"
+                values="0 0 0 0 0.78  0 0 0 0 0.28  0 0 0 0 0.16  0 0 0 0.25 -0.06"
+                result="tinted"
+              />
+              <feComposite in="tinted" in2="SourceAlpha" operator="in" />
+            </filter>
+
+            <filter
+              id={coolGrainId}
+              x="0%"
+              y="0%"
+              width="100%"
+              height="100%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.72"
+                numOctaves="3"
+                seed="29"
+                stitchTiles="stitch"
+                result="noise"
+              />
+              <feColorMatrix
+                type="matrix"
+                in="noise"
+                values="0 0 0 0 0.22  0 0 0 0 0.36  0 0 0 0 0.56  0 0 0 0.23 -0.06"
+                result="tinted"
+              />
+              <feComposite in="tinted" in2="SourceAlpha" operator="in" />
+            </filter>
+
+            <radialGradient id={haloGradId} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#FDFBF7" stopOpacity="0.88" />
+              <stop offset="55%" stopColor="#E4E9EF" stopOpacity="0.42" />
+              <stop offset="100%" stopColor="#4F6D9A" stopOpacity="0" />
+            </radialGradient>
+
+            <filter id={knobShadowId} x="-50%" y="-50%" width="200%" height="200%">
+              <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="#181714" floodOpacity="0.16" />
+            </filter>
+
+            <filter id={pillShadowId} x="-30%" y="-40%" width="160%" height="200%">
+              <feDropShadow dx="0" dy="2" stdDeviation="3.5" floodColor="#181714" floodOpacity="0.12" />
+            </filter>
           </defs>
 
           <g aria-hidden="true">
             {curveData.yTicks.map((tick) => {
               const py = yScale(tick);
+              const blockedByTitle = isWideDesktop && py < titleClearBottom;
+              const lineX1 = blockedByTitle ? titleClearRight : plotLeft;
               return (
                 <g key={tick}>
                   <line
-                    x1={plotLeft}
+                    x1={lineX1}
                     y1={py}
                     x2={plotRight}
                     y2={py}
-                    stroke="#E5E1D8"
-                    strokeWidth="1"
+                    stroke="#DCD6C8"
+                    strokeOpacity={blockedByTitle ? '0.55' : '0.68'}
+                    strokeWidth="0.9"
+                    strokeDasharray={tick === curveData.yTicks[0] ? undefined : '2 4'}
                   />
-                  <text
-                    x={plotLeft - 8}
-                    y={py + 4}
-                    textAnchor="end"
-                    fill="#6B675E"
-                    fontSize={isCompact ? '10' : '11'}
-                    className="curve-axis-text"
-                  >
-                    {tick.toFixed(2)}
-                  </text>
+                  {!blockedByTitle && (
+                    <text
+                      x={plotLeft - 10}
+                      y={py + 4}
+                      textAnchor="end"
+                      fill="#7A756A"
+                      fontSize={isCompact ? '10' : '11'}
+                      className="curve-axis-text"
+                    >
+                      {tick.toFixed(2)}
+                    </text>
+                  )}
                 </g>
               );
             })}
 
             {curveData.xTicks.map((tick) => {
               const px = xScale(tick);
+              const lineY1 =
+                isWideDesktop && px < titleClearRight
+                  ? Math.max(plotTop, titleClearBottom + 4)
+                  : plotTop;
               return (
                 <g key={tick}>
                   <line
                     x1={px}
-                    y1={plotTop}
+                    y1={lineY1}
                     x2={px}
                     y2={plotBottom}
-                    stroke="#E5E1D8"
-                    strokeWidth="0.7"
-                    strokeDasharray="2 3"
+                    stroke="#DCD6C8"
+                    strokeOpacity="0.62"
+                    strokeWidth="0.75"
+                    strokeDasharray="2 4"
                   />
                   <text
                     x={px}
-                    y={plotBottom + 22}
+                    y={plotBottom + 24}
                     textAnchor={
                       tick === 0 ? 'start' : tick === curveData.xMax ? 'end' : 'middle'
                     }
-                    fill="#6B675E"
-                    fontSize={isCompact ? '10' : '11'}
+                    fill="#6E695F"
+                    fontSize={isCompact ? '10' : '11.5'}
                     className="curve-axis-text"
                   >
                     {tick}°
@@ -498,8 +668,15 @@ export function TariffCurveStage({
 
             {!isCompact && (
               <text
-                x={plotLeft}
-                y={plotTop - 14}
+                x={isWideDesktop ? plotRight : plotLeft}
+                y={
+                  isWideDesktop
+                    ? topAxisY - 12
+                    : firstClearYTick !== undefined
+                      ? plotTop - 14
+                      : plotTop - 14
+                }
+                textAnchor={isWideDesktop ? 'end' : 'start'}
                 fill="#8A857B"
                 fontSize="11"
                 className="curve-axis-unit"
@@ -509,8 +686,28 @@ export function TariffCurveStage({
             )}
           </g>
 
-          <path d={washAboveD} fill="url(#wash-above-grad)" pointerEvents="none" />
-          <path d={washBelowD} fill="url(#wash-below-grad)" pointerEvents="none" />
+          <g pointerEvents="none">
+            <path d={upperRibbonD} fill={`url(#${warmGradId})`} />
+            <path d={upperRibbonD} fill="#D95D39" filter={`url(#${warmGrainId})`} />
+
+            <path d={lowerRibbonD} fill={`url(#${coolGradId})`} />
+            <path d={lowerRibbonD} fill="#4F6D9A" filter={`url(#${coolGrainId})`} />
+
+            <path
+              d={upperEdgeD}
+              fill="none"
+              stroke="#D95D39"
+              strokeOpacity="0.34"
+              strokeWidth="1"
+            />
+            <path
+              d={lowerEdgeD}
+              fill="none"
+              stroke="#4F6D9A"
+              strokeOpacity="0.28"
+              strokeWidth="1"
+            />
+          </g>
 
           <g>
             {curveData.series.map((item) => {
@@ -520,20 +717,34 @@ export function TariffCurveStage({
               const avgAtCurrent = currentPriceByCode.get(item.province.code) ?? item.endAvgPrice;
               const isAbove = avgAtCurrent > selectedCurrentAvg + 1e-9;
               const isTibet = item.province.code === 'XZ';
+              const isXinjiang = item.province.code === 'XJ';
+              const isSpecial = isTibet || isXinjiang;
               const isHovered = hoverInfo?.code === item.province.code;
-              const stroke = isTibet
-                ? '#2A8C82'
+              const stroke = isSpecial
+                ? '#1E8A7E'
                 : isAbove
-                  ? '#C84B31'
-                  : '#4A6FA5';
+                  ? '#D95D39'
+                  : '#4F6D9A';
               const strokeOpacity = isHovered
-                ? 0.95
+                ? 0.96
                 : isTibet
                   ? mode === 'summer_jul'
-                    ? 0.78
-                    : 0.52
-                  : 0.3;
-              const strokeWidth = isHovered ? 2.1 : isTibet && mode === 'summer_jul' ? 1.8 : 1.25;
+                    ? 0.88
+                    : 0.72
+                  : isXinjiang
+                    ? 0.72
+                    : isAbove
+                      ? 0.56
+                      : 0.44;
+              const strokeWidth = isHovered
+                ? 2.2
+                : isTibet && mode === 'summer_jul'
+                  ? 1.9
+                  : isSpecial
+                    ? 1.4
+                    : isAbove
+                      ? 1.2
+                      : 1.08;
               const d = buildPath(item);
 
               return (
@@ -566,8 +777,18 @@ export function TariffCurveStage({
           <path
             d={selectedPathD}
             fill="none"
-            stroke="#1C1B18"
-            strokeWidth={isCompact ? 2.4 : 2.7}
+            stroke="#F7F5F0"
+            strokeOpacity="0.72"
+            strokeWidth={isCompact ? 4.4 : 5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+          <path
+            d={selectedPathD}
+            fill="none"
+            stroke="#181714"
+            strokeWidth={isCompact ? 2.5 : 2.85}
             strokeLinecap="round"
             strokeLinejoin="round"
             pointerEvents="none"
@@ -579,19 +800,19 @@ export function TariffCurveStage({
               {callouts.map((item) => {
                 const fill =
                   item.tone === 'selected'
-                    ? '#1C1B18'
+                    ? '#181714'
                     : item.tone === 'high'
                       ? '#C84B31'
                       : item.tone === 'low'
-                        ? '#2A8C82'
-                        : '#6B675E';
+                        ? '#1E8A7E'
+                        : '#5E5A51';
                 return (
                   <g key={item.provinceCode}>
                     {Math.abs(item.y - item.rawY) > 2 && (
                       <line
                         x1={plotRight + 2}
                         y1={item.rawY}
-                        x2={plotRight + 9}
+                        x2={plotRight + 10}
                         y2={item.y}
                         stroke={fill}
                         strokeOpacity="0.45"
@@ -599,11 +820,11 @@ export function TariffCurveStage({
                       />
                     )}
                     <text
-                      x={plotRight + 12}
+                      x={plotRight + 13}
                       y={item.y + 4}
                       fill={fill}
-                      fontSize="11.5"
-                      fontWeight={item.isSelected ? '600' : '400'}
+                      fontSize="12"
+                      fontWeight={item.isSelected ? '700' : '500'}
                       className="curve-callout-text"
                     >
                       {item.label}/度
@@ -617,49 +838,126 @@ export function TariffCurveStage({
           <g className="caliper-group" data-testid="caliper-handle" pointerEvents="none">
             <line
               x1={caliperX}
-              y1={plotTop - 10}
+              y1={isWideDesktop && caliperX < titleClearRight ? Math.max(plotTop, titleClearBottom + 4) : plotTop}
               x2={caliperX}
               y2={plotBottom}
-              stroke="#1C1B18"
-              strokeWidth="1.2"
+              stroke="#181714"
+              strokeOpacity="0.58"
+              strokeWidth="1.05"
               strokeDasharray="3 3"
             />
-            <circle
-              cx={caliperX}
-              cy={caliperY}
-              r={isCompact ? 4.8 : 5.5}
-              fill="#C84B31"
-              stroke="#F7F5F0"
-              strokeWidth="2.2"
+            <line
+              x1={plotLeft}
+              y1={caliperY}
+              x2={plotRight}
+              y2={caliperY}
+              stroke="#181714"
+              strokeOpacity="0.22"
+              strokeWidth="0.95"
+              strokeDasharray="2 4"
             />
-            <g transform={`translate(${caliperX}, ${plotBottom})`}>
-              <circle cx="0" cy="0" r={isCompact ? 12 : 14} fill="#1C1B18" />
-              <text
-                x="0"
-                y="4"
-                textAnchor="middle"
-                fill="#FDFBF7"
-                fontSize={isCompact ? '10' : '11'}
-                className="curve-axis-text"
-              >
-                ‹ ›
-              </text>
-            </g>
-            <g transform={`translate(${pillCenterX}, ${plotTop - 22})`}>
-              <rect
-                x={-pillW / 2}
-                y="-12"
-                width={pillW}
-                height="24"
-                rx="12"
-                fill="#1C1B18"
+
+            <g
+              transform={`translate(${caliperX}, ${caliperY})`}
+              className={`caliper-dial-node${isDragging || isNearCaliper ? ' caliper-dial-node-active' : ''}`}
+            >
+              <circle
+                cx="0"
+                cy="0"
+                r={isCompact ? 27 : 35}
+                fill={`url(#${haloGradId})`}
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r={dialOuterR}
+                fill="none"
+                stroke="#181714"
+                strokeOpacity="0.24"
+                strokeWidth="0.95"
+              />
+              {DIAL_ANGLES.map((deg) => {
+                const rad = (deg * Math.PI) / 180;
+                const x1 = Math.cos(rad) * dialTickInnerR;
+                const y1 = Math.sin(rad) * dialTickInnerR;
+                const x2 = Math.cos(rad) * dialOuterR;
+                const y2 = Math.sin(rad) * dialOuterR;
+                const isCardinal = deg % 90 === 0;
+                return (
+                  <line
+                    key={deg}
+                    x1={x1.toFixed(1)}
+                    y1={y1.toFixed(1)}
+                    x2={x2.toFixed(1)}
+                    y2={y2.toFixed(1)}
+                    stroke="#181714"
+                    strokeOpacity={isCardinal ? '0.46' : '0.24'}
+                    strokeWidth={isCardinal ? '1.15' : '0.85'}
+                  />
+                );
+              })}
+
+              <circle
+                cx="0"
+                cy="0"
+                r={knobR}
+                fill="#FFFFFF"
+                stroke="#181714"
+                strokeWidth="2.1"
+                filter={`url(#${knobShadowId})`}
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r={knobR - 3.5}
+                fill="none"
+                stroke="#E4DFD4"
+                strokeWidth="0.8"
+              />
+              <circle
+                cx="0"
+                cy={-knobR}
+                r="2.4"
+                fill="#C84B31"
               />
               <text
                 x="0"
                 y="4"
                 textAnchor="middle"
-                fill="#FDFBF7"
-                fontSize="11"
+                fill="#181714"
+                fontSize={isCompact ? '10.5' : '12'}
+                fontWeight="600"
+                className="curve-axis-text"
+              >
+                ‹ ›
+              </text>
+            </g>
+
+            <g transform={`translate(${pillCenterX}, ${pillY})`}>
+              <rect
+                x={-pillW / 2}
+                y={-pillH / 2}
+                width={pillW}
+                height={pillH}
+                rx={pillH / 2}
+                fill="#FFFFFF"
+                stroke="#D4CEC2"
+                strokeWidth="1"
+                filter={`url(#${pillShadowId})`}
+              />
+              <circle
+                cx={-pillW / 2 + 12}
+                cy="0"
+                r="2.6"
+                fill="#C84B31"
+              />
+              <text
+                x="4"
+                y="4"
+                textAnchor="middle"
+                fill="#181714"
+                fontSize={isCompact ? '10.5' : '11.5'}
+                fontWeight="600"
                 className="curve-axis-text"
                 data-testid="caliper-pill-text"
               >
@@ -683,7 +981,7 @@ export function TariffCurveStage({
       </div>
 
       <p className="curve-stage-hint">
-        左右拖动游标卡尺，观察 31 省在哪个度数反超 · 点击任意折线可切换省份
+        左右拖动电表游标，看 31 省在哪个度数反超 · 点击任意折线切换省份
       </p>
     </div>
   );

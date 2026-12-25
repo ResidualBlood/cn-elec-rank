@@ -173,6 +173,33 @@ export function buildCurveDataset(
   };
 }
 
+export interface CurveEnvelopePoint {
+  kwh: number;
+  upperPrice: number;
+  lowerPrice: number;
+}
+
+export function computeCurveEnvelope(dataset: CurveDataset): CurveEnvelopePoint[] {
+  return dataset.sampleKwhs.map((kwh, idx) => {
+    let upperPrice = Number.NEGATIVE_INFINITY;
+    let lowerPrice = Number.POSITIVE_INFINITY;
+    for (const item of dataset.series) {
+      const price = item.points[idx].avgPrice;
+      if (price > upperPrice) {
+        upperPrice = price;
+      }
+      if (price < lowerPrice) {
+        lowerPrice = price;
+      }
+    }
+    return {
+      kwh,
+      upperPrice,
+      lowerPrice,
+    };
+  });
+}
+
 export function resolveCalloutLayout(
   candidates: readonly Omit<RightCalloutItem, 'y'>[],
   minY: number,

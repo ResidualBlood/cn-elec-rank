@@ -128,7 +128,7 @@ export function App() {
   return (
     <div className="editorial-page">
       <header className="editorial-nav-bar">
-        <nav className="editorial-container editorial-nav-inner" aria-label="主导航">
+        <nav className="nav-full-container editorial-nav-inner" aria-label="主导航">
           <a className="editorial-brand" href="#curve">
             <span className="brand-vermilion-dot" aria-hidden="true" />
             <span className="brand-title">中国 31 省电价观察</span>
@@ -143,15 +143,14 @@ export function App() {
 
       <main>
         <section className="hero-stage-section" id="curve" aria-label="31 省电价折线互动舞台">
-          <div className="editorial-container">
+          <div className="hero-fullbleed-canvas">
             <div className="hero-editorial-head">
               <p className="editorial-kicker">
                 2026 年 12 月 · 31 省发改委与电网官方文件核验
               </p>
               <h1 className="hero-display-title">
-                同样一度电，
-                <br />
-                在 31 个省走出 31 条折线
+                <span className="hero-title-line">同样一度电，</span>
+                <span className="hero-title-line">在 31 个省走出 31 条折线</span>
               </h1>
             </div>
 
@@ -165,7 +164,9 @@ export function App() {
               onChangeKwh={setMonthlyKwh}
               onSelectProvince={setSelectedProvinceCode}
             />
+          </div>
 
+          <div className="hero-controls-shell">
             <div className="hero-controls-strip">
               <div className="hero-controls-left">
                 <p className="hero-live-sentence" data-testid="hero-live-sentence">
@@ -176,11 +177,16 @@ export function App() {
                     </>
                   ) : (
                     <>
-                      每月用{' '}
-                      <span className="hero-live-num tnum">{formatKwh(monthlyKwh)}</span>{' '}
-                      度电，今天 31 个省里，有{' '}
-                      <span className="hero-live-num tnum">{moreExpensiveCount}</span> 个省比
-                      <span className="hero-live-prov">{selectedDisplayName}</span>更贵。
+                      <span className="hero-live-clause">
+                        每月用{' '}
+                        <span className="hero-live-num tnum">{formatKwh(monthlyKwh)}</span>{' '}
+                        度电，
+                      </span>
+                      <span className="hero-live-clause">
+                        31 省里有{' '}
+                        <span className="hero-live-num tnum">{moreExpensiveCount}</span> 个省比
+                        <span className="hero-live-prov">{selectedDisplayName}</span>更贵。
+                      </span>
                     </>
                   )}
                 </p>

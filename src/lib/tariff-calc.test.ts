@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCurveDataset,
+  computeCurveEnvelope,
   computeCurveXMax,
   resolveCalloutLayout,
 } from './curve-data';
@@ -464,5 +465,30 @@ describe('curve-data sampling and callout anti-overlap', () => {
     }
     expect(laidOut[0].y).toBeGreaterThanOrEqual(40);
     expect(laidOut[laidOut.length - 1].y).toBeLessThanOrEqual(300);
+  });
+
+  it('computes tight organic upper and lower envelopes enclosing all 31 province curves at every sample point', () => {
+    for (const mode of ALL_MODES) {
+      const ds = buildCurveDataset(TARIFF_DATASET.provinces, mode, {}, 1000, false);
+      const env = computeCurveEnvelope(ds);
+      expect(env).toHaveLength(ds.sampleKwhs.length);
+      for (let i = 0; i < env.length; i += 1) {
+        let sawUpper = false;
+        let sawLower = false;
+        for (const s of ds.series) {
+          const p = s.points[i].avgPrice;
+          expect(env[i].upperPrice).toBeGreaterThanOrEqual(p - 1e-12);
+          expect(env[i].lowerPrice).toBeLessThanOrEqual(p + 1e-12);
+          if (Math.abs(p - env[i].upperPrice) < 1e-12) {
+            sawUpper = true;
+          }
+          if (Math.abs(p - env[i].lowerPrice) < 1e-12) {
+            sawLower = true;
+          }
+        }
+        expect(sawUpper).toBe(true);
+        expect(sawLower).toBe(true);
+      }
+    }
   });
 });

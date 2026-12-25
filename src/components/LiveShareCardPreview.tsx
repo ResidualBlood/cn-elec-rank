@@ -1,5 +1,9 @@
-import { useMemo } from 'react';
-import { buildCurveDataset, computeCurveXMax } from '../lib/curve-data';
+import { useId, useMemo } from 'react';
+import {
+  buildCurveDataset,
+  computeCurveEnvelope,
+  computeCurveXMax,
+} from '../lib/curve-data';
 import {
   formatKwh,
   formatPrice,
@@ -34,6 +38,7 @@ export function LiveShareCardPreview({
   mode,
   onOpenShareCard,
 }: LiveShareCardPreviewProps) {
+  const uid = useId().replace(/:/g, '');
   const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
   const xMax = computeCurveXMax(monthlyKwh);
 
@@ -41,9 +46,10 @@ export function LiveShareCardPreview({
     () => buildCurveDataset(provinces, mode, selectedRegions, xMax, true),
     [provinces, mode, selectedRegions, xMax],
   );
+  const envelope = useMemo(() => computeCurveEnvelope(curveData), [curveData]);
 
   const w = 360;
-  const h = 112;
+  const h = 118;
   const pad = { left: 8, right: 8, top: 10, bottom: 10 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
@@ -63,6 +69,26 @@ export function LiveShareCardPreview({
   const selectedPathD = selectedSeries.points
     .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${mx(pt.kwh).toFixed(1)} ${my(pt.avgPrice).toFixed(1)}`)
     .join(' ');
+
+  const upperRibbonD = useMemo(() => {
+    const topPts = envelope.map(
+      (pt, idx) => `${idx === 0 ? 'M' : 'L'} ${mx(pt.kwh).toFixed(1)} ${my(pt.upperPrice).toFixed(1)}`,
+    );
+    const backSel = [...selectedSeries.points]
+      .reverse()
+      .map((pt) => `L ${mx(pt.kwh).toFixed(1)} ${my(pt.avgPrice).toFixed(1)}`);
+    return `${topPts.join(' ')} ${backSel.join(' ')} Z`;
+  }, [envelope, selectedSeries, curveData.xMax, curveData.yMin, curveData.yMax]);
+
+  const lowerRibbonD = useMemo(() => {
+    const selPts = selectedSeries.points.map(
+      (pt, idx) => `${idx === 0 ? 'M' : 'L'} ${mx(pt.kwh).toFixed(1)} ${my(pt.avgPrice).toFixed(1)}`,
+    );
+    const backLow = [...envelope]
+      .reverse()
+      .map((pt) => `L ${mx(pt.kwh).toFixed(1)} ${my(pt.lowerPrice).toFixed(1)}`);
+    return `${selPts.join(' ')} ${backLow.join(' ')} Z`;
+  }, [envelope, selectedSeries, curveData.xMax, curveData.yMin, curveData.yMax]);
 
   const cx = mx(monthlyKwh);
   const cy = my(selected.avgPrice);
@@ -105,6 +131,9 @@ export function LiveShareCardPreview({
     breakdownSummary = `含 ${activeSegs.length} 个分季阶梯段 · 均价 ${formatPrice(selected.avgPrice)} 元/度`;
   }
 
+  const warmGradId = `mini-warm-${uid}`;
+  const coolGradId = `mini-cool-${uid}`;
+
   return (
     <button
       type="button"
@@ -134,6 +163,20 @@ export function LiveShareCardPreview({
 
       <div className="live-card-chart-wrap" aria-hidden="true">
         <svg className="live-card-svg" viewBox={`0 0 ${w} ${h}`}>
+          <defs>
+            <linearGradient id={warmGradId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="#D95D39" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#F0AE8A" stopOpacity="0.08" />
+            </linearGradient>
+            <linearGradient id={coolGradId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="#6482AD" stopOpacity="0.1" />
+              <stop offset="100%" stopColor="#4F6D9A" stopOpacity="0.26" />
+            </linearGradient>
+          </defs>
+
+          <path d={upperRibbonD} fill={`url(#${warmGradId})`} />
+          <path d={lowerRibbonD} fill={`url(#${coolGradId})`} />
+
           <g>
             {curveData.series.map((item) => {
               if (item.province.code === selectedCode) {
@@ -145,15 +188,17 @@ export function LiveShareCardPreview({
                     `${idx === 0 ? 'M' : 'L'} ${mx(pt.kwh).toFixed(1)} ${my(pt.avgPrice).toFixed(1)}`,
                 )
                 .join(' ');
-              const isTibet = item.province.code === 'XZ';
+              const isSpecial = item.province.code === 'XZ' || item.province.code === 'XJ';
+              const isAbove = item.endAvgPrice > selectedSeries.endAvgPrice + 1e-9;
               return (
                 <path
                   key={item.province.code}
                   d={d}
                   fill="none"
-                  stroke={isTibet ? '#2A8C82' : '#C8C3B8'}
-                  strokeWidth={isTibet ? 1.15 : 0.85}
-                  strokeOpacity={isTibet ? 0.72 : 0.58}
+                  stroke={isSpecial ? '#1E8A7E' : isAbove ? '#D95D39' : '#4F6D9A'}
+                  strokeWidth={isSpecial ? 1.15 : 0.85}
+                  strokeOpacity={isSpecial ? 0.72 : isAbove ? 0.5 : 0.4}
+                  strokeLinejoin="round"
                 />
               );
             })}
@@ -161,8 +206,8 @@ export function LiveShareCardPreview({
           <path
             d={selectedPathD}
             fill="none"
-            stroke="#1C1B18"
-            strokeWidth="2.1"
+            stroke="#181714"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -171,11 +216,22 @@ export function LiveShareCardPreview({
             y1={pad.top - 2}
             x2={cx}
             y2={pad.top + plotH + 2}
-            stroke="#C84B31"
-            strokeWidth="1.2"
+            stroke="#181714"
+            strokeOpacity="0.45"
+            strokeWidth="1"
             strokeDasharray="2.5 2.5"
           />
-          <circle cx={cx} cy={cy} r="3.8" fill="#C84B31" stroke="#FDFBF7" strokeWidth="1.6" />
+          <circle
+            cx={cx}
+            cy={cy}
+            r="9"
+            fill="none"
+            stroke="#181714"
+            strokeOpacity="0.24"
+            strokeWidth="0.9"
+          />
+          <circle cx={cx} cy={cy} r="4.2" fill="#FDFBF7" stroke="#181714" strokeWidth="1.8" />
+          <circle cx={cx} cy={cy} r="1.7" fill="#C84B31" />
         </svg>
       </div>
 
