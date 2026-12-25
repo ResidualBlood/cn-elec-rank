@@ -251,6 +251,16 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
       });
     }
 
+    const qhProv = provincesByCode.get('QH')!;
+    const qhSeason = qhProv.regions[0].seasons[0];
+    const qhTier1 = qhSeason.tiers[0];
+    const qhTier2 = qhSeason.tiers[1];
+    const qhTier3 = qhSeason.tiers[2];
+    const qhUpTo1 = qhTier1.upTo ?? 150;
+    const qhUpTo2 = qhTier2.upTo ?? 230;
+    const qhAdd2 = Number((qhTier2.price - qhTier1.price).toFixed(4));
+    const qhAdd3 = Number((qhTier3.price - qhTier1.price).toFixed(4));
+
     return {
       sh200: by200.get('SH')!,
       qh200: by200.get('QH')!,
@@ -259,6 +269,11 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
       sh400: by400.get('SH')!,
       qh400: by400.get('QH')!,
       bj400: by400.get('BJ')!,
+      qhTier1Price: qhTier1.price,
+      qhUpTo1,
+      qhUpTo2,
+      qhAdd2,
+      qhAdd3,
       series,
       crossovers,
       yMin: Math.floor((yMin - 0.03) * 20) / 20,
@@ -915,7 +930,13 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                 <span className="editorial-num tnum">¥{formatYuan(act1Data.ha400.monthlyBill)}</span>）包揽前二。
               </p>
               <p>
-                低价阵营同样洗牌：青海第一档仅 150 度、超档后加价 0.30 元/度，到 400 度时{' '}
+                低价阵营同样洗牌：青海第一档仅{' '}
+                <span className="editorial-num tnum">{act1Data.qhUpTo1}</span> 度（
+                <span className="editorial-num tnum">{formatPrice(act1Data.qhTier1Price)}</span>{' '}
+                元/度），超过 <span className="editorial-num tnum">{act1Data.qhUpTo1}</span> 度加价{' '}
+                <span className="editorial-num tnum">{formatPrice(act1Data.qhAdd2)}</span> 元、超过{' '}
+                <span className="editorial-num tnum">{act1Data.qhUpTo2}</span> 度比首档加价{' '}
+                <span className="editorial-num tnum">{formatPrice(act1Data.qhAdd3)}</span> 元，到 400 度时{' '}
                 <button
                   type="button"
                   className="story-inline-trigger"

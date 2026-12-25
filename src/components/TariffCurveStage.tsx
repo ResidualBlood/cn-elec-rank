@@ -5,6 +5,7 @@ import {
   computeProvinceCrossovers,
   DEFAULT_X_MAX,
   resolveCalloutLayout,
+  type CurveDataset,
   type ProvinceCurveSeries,
 } from '../lib/curve-data';
 import {
@@ -91,8 +92,8 @@ const SPRING_DAMPING = 22;
 const REVEAL_DURATION_MS = 1000;
 const NUDGE_DURATION_MS = 1200;
 const NUDGE_AMPLITUDE_KWH = 30;
-const NUDGE_SESSION_KEY = 'cn_elec_rank_caliper_nudged_v1';
 const DIAL_TICK_COUNT = 16;
+let hasNudgedInMemory = false;
 const SANS_FONT =
   '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 const MONO_FONT =
@@ -239,6 +240,14 @@ function drawPolylinePulse(
 
   const [tx, ty] = pointAt(tailDist);
   const [hx, hy] = pointAt(headDist);
+  if (
+    !Number.isFinite(tx) ||
+    !Number.isFinite(ty) ||
+    !Number.isFinite(hx) ||
+    !Number.isFinite(hy)
+  ) {
+    return;
+  }
   const grad = ctx.createLinearGradient(tx, ty, hx, hy);
   grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
   grad.addColorStop(0.55, strokeColor);
@@ -267,6 +276,56 @@ function drawPolylinePulse(
   ctx.arc(hx, hy, width * 2.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+}
+
+function syncAnimGrid(
+  anim: CurveAnimState,
+  cd: CurveDataset,
+  selectedAvgPrice: number,
+  reduced: boolean,
+): void {
+  const nextKwhs = cd.sampleKwhs;
+  const sameGrid =
+    anim.initialized &&
+    anim.sampleKwhs.length === nextKwhs.length &&
+    anim.sampleKwhs.every((v, idx) => Math.abs(v - nextKwhs[idx]) < 1e-6);
+
+  if (!anim.initialized) {
+    anim.sampleKwhs = [...nextKwhs];
+    anim.prices.clear();
+    anim.velocities.clear();
+    for (const s of cd.series) {
+      const arr = new Float64Array(nextKwhs.length);
+      for (let i = 0; i < nextKwhs.length; i += 1) {
+        arr[i] = s.points[i].avgPrice;
+      }
+      anim.prices.set(s.province.code, arr);
+      anim.velocities.set(s.province.code, new Float64Array(nextKwhs.length));
+    }
+    anim.anchorPrice = selectedAvgPrice;
+    anim.anchorVelocity = 0;
+    anim.revealStartTime = null;
+    anim.revealProgress = reduced ? 1 : 0;
+    anim.initialized = true;
+    return;
+  }
+
+  if (!sameGrid) {
+    const oldKwhs = anim.sampleKwhs;
+    for (const s of cd.series) {
+      const oldArr = anim.prices.get(s.province.code);
+      const resampled = new Float64Array(nextKwhs.length);
+      for (let i = 0; i < nextKwhs.length; i += 1) {
+        const val = oldArr
+          ? samplePriceAtKwh(oldArr, oldKwhs, nextKwhs[i])
+          : s.points[i].avgPrice;
+        resampled[i] = Number.isFinite(val) ? val : s.points[i].avgPrice;
+      }
+      anim.prices.set(s.province.code, resampled);
+      anim.velocities.set(s.province.code, new Float64Array(nextKwhs.length));
+    }
+    anim.sampleKwhs = [...nextKwhs];
+  }
 }
 
 export function TariffCurveStage({
@@ -522,51 +581,15 @@ export function TariffCurveStage({
 
   useEffect(() => {
     const anim = animRef.current;
-    const nextKwhs = curveData.sampleKwhs;
-    const sameGrid =
-      anim.initialized &&
-      anim.sampleKwhs.length === nextKwhs.length &&
-      anim.sampleKwhs.every((v, idx) => Math.abs(v - nextKwhs[idx]) < 1e-6);
+    const reduced = prefersReducedMotion();
+    syncAnimGrid(anim, curveData, selectedResult.avgPrice, reduced);
 
-    if (!anim.initialized) {
-      anim.sampleKwhs = [...nextKwhs];
-      anim.prices.clear();
-      anim.velocities.clear();
-      for (const s of curveData.series) {
-        const arr = new Float64Array(nextKwhs.length);
-        for (let i = 0; i < nextKwhs.length; i += 1) {
-          arr[i] = s.points[i].avgPrice;
-        }
-        anim.prices.set(s.province.code, arr);
-        anim.velocities.set(s.province.code, new Float64Array(nextKwhs.length));
-      }
-      anim.anchorPrice = selectedResult.avgPrice;
-      anim.anchorVelocity = 0;
-      anim.revealStartTime = null;
-      anim.revealProgress = prefersReducedMotion() ? 1 : 0;
-      anim.initialized = true;
-    } else if (!sameGrid) {
-      const oldKwhs = anim.sampleKwhs;
-      for (const s of curveData.series) {
-        const oldArr = anim.prices.get(s.province.code);
-        const resampled = new Float64Array(nextKwhs.length);
-        for (let i = 0; i < nextKwhs.length; i += 1) {
-          resampled[i] = oldArr
-            ? samplePriceAtKwh(oldArr, oldKwhs, nextKwhs[i])
-            : s.points[i].avgPrice;
-        }
-        anim.prices.set(s.province.code, resampled);
-        anim.velocities.set(s.province.code, new Float64Array(nextKwhs.length));
-      }
-      anim.sampleKwhs = [...nextKwhs];
-    }
-
-    if (prefersReducedMotion()) {
+    if (reduced) {
       for (const s of curveData.series) {
         const arr = anim.prices.get(s.province.code);
         const vel = anim.velocities.get(s.province.code);
         if (arr && vel) {
-          for (let i = 0; i < nextKwhs.length; i += 1) {
+          for (let i = 0; i < curveData.sampleKwhs.length; i += 1) {
             arr[i] = s.points[i].avgPrice;
             vel[i] = 0;
           }
@@ -624,18 +647,10 @@ export function TariffCurveStage({
     let reduced = prefersReducedMotion();
     let inViewport = true;
 
-    const alreadyNudged = (() => {
-      try {
-        return window.sessionStorage.getItem(NUDGE_SESSION_KEY) === '1';
-      } catch {
-        return false;
-      }
-    })();
-
     if (reduced) {
       animRef.current.nudgeState = 'skipped';
       animRef.current.nudgeOffsetKwh = 0;
-    } else if (alreadyNudged) {
+    } else if (hasNudgedInMemory) {
       animRef.current.nudgeState = 'done';
       animRef.current.nudgeOffsetKwh = 0;
     }
@@ -645,11 +660,7 @@ export function TariffCurveStage({
       if (anim.nudgeState === 'pending' || anim.nudgeState === 'active') {
         anim.nudgeState = 'done';
         anim.nudgeOffsetKwh = 0;
-        try {
-          window.sessionStorage.setItem(NUDGE_SESSION_KEY, '1');
-        } catch {
-          undefined;
-        }
+        hasNudgedInMemory = true;
       }
     };
 
@@ -664,6 +675,7 @@ export function TariffCurveStage({
         compareCrossovers: crossovers,
       } = latestRef.current;
       const anim = animRef.current;
+      syncAnimGrid(anim, cd, sel.avgPrice, reduced);
       const selectedCode = sel.province.code;
       const compareCode = cmp && cmp.province.code !== selectedCode ? cmp.province.code : null;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -689,11 +701,7 @@ export function TariffCurveStage({
         if (anim.revealProgress >= 0.995 && anim.nudgeState === 'pending') {
           anim.nudgeState = 'active';
           anim.nudgeStartTime = now;
-          try {
-            window.sessionStorage.setItem(NUDGE_SESSION_KEY, '1');
-          } catch {
-            undefined;
-          }
+          hasNudgedInMemory = true;
         }
         if (anim.nudgeState === 'active' && anim.nudgeStartTime !== null) {
           const nElapsed = Math.max(0, now - anim.nudgeStartTime);
@@ -1170,10 +1178,21 @@ export function TariffCurveStage({
 
       if (compareCode && cmp) {
         ctx.save();
-        for (const cross of crossovers) {
-          if (cross.kwh > cd.xMax) {
-            continue;
-          }
+        const visibleCrossovers = crossovers
+          .filter((cross) => cross.kwh <= cd.xMax)
+          .sort((a, b) => a.kwh - b.kwh);
+        const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+        const overlapsExisting = (x: number, y: number, w: number, h: number): boolean =>
+          placedBoxes.some(
+            (b) =>
+              x < b.x + b.w + 6 &&
+              x + w + 6 > b.x &&
+              y < b.y + b.h + 5 &&
+              y + h + 5 > b.y,
+          );
+
+        for (let idx = 0; idx < visibleCrossovers.length; idx += 1) {
+          const cross = visibleCrossovers[idx];
           const cx = xScale(cross.kwh);
           const cy = yScale(cross.avgPrice);
           const overtaker =
@@ -1201,24 +1220,55 @@ export function TariffCurveStage({
           if (!geo.isCompact) {
             const tag = `${overtaker}在 ${cross.kwh}° 反超${overtaken}`;
             ctx.font = `600 11px ${SANS_FONT}`;
-            const tagW = ctx.measureText(tag).width + 16;
+            const tagW = Math.ceil(ctx.measureText(tag).width + 16);
             const tagH = 22;
-            const tagX = Math.max(
-              geo.plotLeft + 4,
-              Math.min(geo.plotRight - tagW - 4, cx - tagW * 0.5),
-            );
-            const preferAbove = cy - 30 >= geo.safeTop;
-            const tagY = preferAbove ? cy - 32 : Math.min(geo.plotBottom - tagH - 6, cy + 12);
-            drawRoundedRectPath(ctx, tagX, tagY, tagW, tagH, 11);
-            ctx.fillStyle = 'rgba(253, 251, 247, 0.95)';
-            ctx.fill();
+            const clampX = (rawX: number): number =>
+              Math.max(geo.plotLeft + 4, Math.min(geo.plotRight - tagW - 4, rawX));
+            const clampY = (rawY: number): number =>
+              Math.max(geo.safeTop, Math.min(geo.plotBottom - tagH - 6, rawY));
+
+            const candidates: Array<{ x: number; y: number }> =
+              idx % 2 === 0
+                ? [
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy - 34) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy + 14) },
+                    { x: clampX(cx - tagW - 10), y: clampY(cy - 34) },
+                    { x: clampX(cx + 10), y: clampY(cy + 14) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy - 62) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy + 42) },
+                  ]
+                : [
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy + 14) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy - 34) },
+                    { x: clampX(cx + 10), y: clampY(cy + 14) },
+                    { x: clampX(cx - tagW - 10), y: clampY(cy - 34) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy + 42) },
+                    { x: clampX(cx - tagW * 0.5), y: clampY(cy - 62) },
+                  ];
+
+            const chosen =
+              candidates.find((c) => !overlapsExisting(c.x, c.y, tagW, tagH)) ?? candidates[0];
+            placedBoxes.push({ x: chosen.x, y: chosen.y, w: tagW, h: tagH });
+
+            const anchorX = Math.max(chosen.x + 8, Math.min(chosen.x + tagW - 8, cx));
+            const anchorY = chosen.y > cy ? chosen.y : chosen.y + tagH;
+            ctx.beginPath();
             ctx.strokeStyle = 'rgba(14, 138, 125, 0.45)';
+            ctx.lineWidth = 1;
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(anchorX, anchorY);
+            ctx.stroke();
+
+            drawRoundedRectPath(ctx, chosen.x, chosen.y, tagW, tagH, 11);
+            ctx.fillStyle = 'rgba(253, 251, 247, 0.96)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(14, 138, 125, 0.48)';
             ctx.lineWidth = 1;
             ctx.stroke();
             ctx.fillStyle = '#0E7368';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(tag, tagX + tagW * 0.5, tagY + tagH * 0.5 + 0.5);
+            ctx.fillText(tag, chosen.x + tagW * 0.5, chosen.y + tagH * 0.5 + 0.5);
           }
         }
 
@@ -1601,15 +1651,20 @@ export function TariffCurveStage({
     };
 
     const tick = (now: number): void => {
+      rafId = null;
       if (reduced || document.hidden || !inViewport) {
-        rafId = null;
         canvas.dataset.paused = 'true';
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
       lastTime = now;
-      stepAndDraw(now, dt);
-      rafId = window.requestAnimationFrame(tick);
+      try {
+        stepAndDraw(now, dt);
+      } finally {
+        if (!reduced && !document.hidden && inViewport && rafId === null) {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      }
     };
 
     const startLoop = (): void => {

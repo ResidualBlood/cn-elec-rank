@@ -502,11 +502,15 @@ describe('curve-data sampling and callout anti-overlap', () => {
     const sh = TARIFF_DATASET.provinces.find((p) => p.code === 'SH')!;
 
     const qhBj = computeProvinceCrossovers(qh, undefined, bj, undefined, 'annual_avg', 1000);
-    expect(qhBj.length).toBeGreaterThanOrEqual(1);
+    expect(qhBj.length).toBeGreaterThanOrEqual(2);
     expect(qhBj[0].overtakerCode).toBe('QH');
     expect(qhBj[0].overtakenCode).toBe('BJ');
     expect(qhBj[0].kwh).toBeGreaterThanOrEqual(380);
-    expect(qhBj[0].kwh).toBeLessThanOrEqual(398);
+    expect(qhBj[0].kwh).toBeLessThanOrEqual(390);
+    expect(qhBj[1].overtakerCode).toBe('BJ');
+    expect(qhBj[1].overtakenCode).toBe('QH');
+    expect(qhBj[1].kwh).toBeGreaterThanOrEqual(418);
+    expect(qhBj[1].kwh).toBeLessThanOrEqual(430);
 
     const haSh = computeProvinceCrossovers(ha, undefined, sh, undefined, 'annual_avg', 1000);
     expect(haSh.length).toBeGreaterThanOrEqual(1);
@@ -567,13 +571,26 @@ describe('URL state serialization and local QR matrix generation', () => {
     );
   });
 
-  it('generates valid ISO-compliant local QR matrices with finder and timing patterns', () => {
+  it('generates valid ISO-compliant local QR matrices with finder, timing, and v7-v10 alignment patterns', () => {
     const urls = [
       'https://residualblood.github.io/cn-elec-rank/',
       'https://residualblood.github.io/cn-elec-rank/?p=GD&r=GD%3Agd-9&k=400&m=summer_jul&c=BJ',
+      'https://residualblood.github.io/cn-elec-rank/?p=GD&r=GD%3Agd-9%2CNM%3Anm-2%2CXJ%3Axj-3&k=400&m=summer_jul&c=BJ',
+      `https://residualblood.github.io/cn-elec-rank/?p=GD&r=${'a'.repeat(88)}`,
+      `https://residualblood.github.io/cn-elec-rank/?p=GD&r=${'b'.repeat(118)}`,
+      `https://residualblood.github.io/cn-elec-rank/?p=GD&r=${'c'.repeat(148)}`,
     ];
+    const alignCentersByVersion: Record<number, readonly number[]> = {
+      7: [6, 22, 38],
+      8: [6, 24, 42],
+      9: [6, 26, 46],
+      10: [6, 28, 50],
+    };
+    const seenVersions = new Set<number>();
+
     for (const url of urls) {
       const qr = generateQrMatrix(url);
+      seenVersions.add(qr.version);
       expect(qr.version).toBeGreaterThanOrEqual(2);
       expect(qr.version).toBeLessThanOrEqual(10);
       expect(qr.size).toBe(qr.version * 4 + 17);
@@ -598,6 +615,24 @@ describe('URL state serialization and local QR matrix generation', () => {
       }
       expect(qr.modules[qr.size - 8][8]).toBe(true);
 
+      const centers = alignCentersByVersion[qr.version];
+      if (centers) {
+        const last = centers[centers.length - 1];
+        for (const ar of centers) {
+          for (const ac of centers) {
+            if ((ar === 6 && ac === 6) || (ar === 6 && ac === last) || (ar === last && ac === 6)) {
+              continue;
+            }
+            for (let dr = -2; dr <= 2; dr += 1) {
+              for (let dc = -2; dc <= 2; dc += 1) {
+                const dist = Math.max(Math.abs(dr), Math.abs(dc));
+                expect(qr.modules[ar + dr][ac + dc]).toBe(dist !== 1);
+              }
+            }
+          }
+        }
+      }
+
       let dark = 0;
       for (const row of qr.modules) {
         for (const cell of row) {
@@ -610,5 +645,10 @@ describe('URL state serialization and local QR matrix generation', () => {
       expect(ratio).toBeGreaterThan(0.28);
       expect(ratio).toBeLessThan(0.72);
     }
+
+    expect(seenVersions.has(7)).toBe(true);
+    expect(seenVersions.has(8)).toBe(true);
+    expect(seenVersions.has(9)).toBe(true);
+    expect(seenVersions.has(10)).toBe(true);
   });
 });

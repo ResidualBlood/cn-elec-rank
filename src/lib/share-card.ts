@@ -396,9 +396,9 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     ctx.fillText(m.value, mx, metricsY + 42);
   });
 
-  const gap = isCompact ? 18 : 22;
-  const curvePanelY = metricsY + 62;
-  const curvePanelH = isCompact ? 228 : 240;
+  const gap = isCompact ? 15 : 18;
+  const curvePanelY = metricsY + 58;
+  const curvePanelH = isCompact ? 202 : 216;
 
   ctx.strokeStyle = '#E5E1D8';
   ctx.lineWidth = 1;
@@ -634,8 +634,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.fill();
 
   const tierY = curvePanelY + curvePanelH + gap;
-  const rowStepLegend = isCompact ? 32 : 36;
-  const tierH = 104 + legendRows * rowStepLegend + 16;
+  const rowStepLegend = isCompact ? 30 : 34;
+  const tierH = 98 + legendRows * rowStepLegend + 14;
   drawRoundedRect(ctx, padX, tierY, contentW, tierH, 16);
   ctx.fillStyle = '#FDFBF7';
   ctx.fill();
@@ -694,7 +694,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     const col = idx % cols;
     const row = Math.floor(idx / cols);
     const sx = padX + 28 + col * (cellW + colGap);
-    const sy = tierY + 112 + row * rowStepLegend;
+    const sy = tierY + 106 + row * rowStepLegend;
     ctx.fillStyle = getTierColor(seg.tierIndex, seg.isReverseTier, seg.isFlat, seg.totalTiers);
     drawRoundedRect(ctx, sx, sy - 13, 12, 12, 3);
     ctx.fill();
@@ -709,8 +709,8 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   });
 
   const compY = tierY + tierH + gap;
-  const compRowStep = isCompact ? 43 : 46;
-  const compH = 68 + 5 * compRowStep + 14;
+  const compRowStep = isCompact ? 40 : 42;
+  const compH = 64 + 5 * compRowStep + 12;
   drawRoundedRect(ctx, padX, compY, contentW, compH, 16);
   ctx.fillStyle = '#FDFBF7';
   ctx.fill();
@@ -735,7 +735,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
 
   const compRows = buildComparisonRows(ranked, selected);
   const maxBill = Math.max(top.monthlyBill, 1);
-  const rowStartY = compY + 68;
+  const rowStartY = compY + 64;
 
   compRows.forEach((row, index) => {
     const ry = rowStartY + index * compRowStep;
@@ -785,9 +785,15 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   });
 
   const insY = compY + compH + gap;
-  const insH = Math.min(140, Math.max(120, 1364 - insY - 12));
-  const qrPanelW = 166;
+  const qrMatrix = generateQrMatrix(payload.shareUrl ?? DEFAULT_CANONICAL_URL);
+  const qrQuiet = 2;
+  const maxAvailInsH = Math.max(186, 1364 - insY - 12);
+  const maxQrBox = Math.min(200, maxAvailInsH - 34);
+  const preferredQrBox = (qrMatrix.size + qrQuiet * 2) * 4;
+  const qrBoxSize = Math.min(maxQrBox, Math.max(168, preferredQrBox));
+  const qrPanelW = Math.max(194, qrBoxSize + 24);
   const qrGap = 16;
+  const insH = Math.min(maxAvailInsH, qrBoxSize + 34);
   const insW = contentW - qrPanelW - qrGap;
 
   drawRoundedRect(ctx, padX, insY, insW, insH, 12);
@@ -802,7 +808,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.textBaseline = 'alphabetic';
   ctx.font = `600 18px ${SANS_FONT}`;
   ctx.fillStyle = '#C84B31';
-  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 24, insY + 30);
+  ctx.fillText(`数据看点 · ${insight.badge}`, padX + 24, insY + 34);
 
   const fittedHeadline = fitFontSizeForSingleLine(
     ctx,
@@ -815,13 +821,13 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   );
   ctx.font = `700 ${fittedHeadline.size}px ${SERIF_FONT}`;
   ctx.fillStyle = '#1C1B18';
-  ctx.fillText(fittedHeadline.text, padX + 24, insY + 61);
+  ctx.fillText(fittedHeadline.text, padX + 24, insY + 68);
 
   ctx.font = `400 17px ${SANS_FONT}`;
   ctx.fillStyle = '#534F47';
-  const detailLines = wrapTextLines(ctx, insight.detail, insW - 44, 2);
+  const detailLines = wrapTextLines(ctx, insight.detail, insW - 44, 3);
   detailLines.forEach((line, idx) => {
-    ctx.fillText(line, padX + 24, insY + 90 + idx * 24);
+    ctx.fillText(line, padX + 24, insY + 100 + idx * 26);
   });
 
   const qrPanelX = padX + insW + qrGap;
@@ -832,17 +838,15 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  const qrBoxSize = Math.min(102, insH - 30);
   const qrX = Math.round(qrPanelX + (qrPanelW - qrBoxSize) * 0.5);
-  const qrY = Math.round(insY + 6);
-  const qrMatrix = generateQrMatrix(payload.shareUrl ?? DEFAULT_CANONICAL_URL);
-  drawQrOnCanvas(ctx, qrMatrix, qrX, qrY, qrBoxSize, '#1C1B18', '#FFFFFF', 2);
+  const qrY = Math.round(insY + 8);
+  drawQrOnCanvas(ctx, qrMatrix, qrX, qrY, qrBoxSize, '#1C1B18', '#FFFFFF', qrQuiet);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `500 12px ${SANS_FONT}`;
+  ctx.font = `500 12.5px ${SANS_FONT}`;
   ctx.fillStyle = '#5E5A51';
-  ctx.fillText('你家在哪个省？扫码查一查', qrPanelX + qrPanelW * 0.5, insY + insH - 8);
+  ctx.fillText('你家在哪个省？扫码查一查', qrPanelX + qrPanelW * 0.5, insY + insH - 10);
 
   ctx.strokeStyle = '#E5E1D8';
   ctx.lineWidth = 1.5;

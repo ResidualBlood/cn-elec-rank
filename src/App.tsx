@@ -80,6 +80,8 @@ export function App() {
   const targetKwhRef = useRef<number>(initialState.monthlyKwh);
   const tweenRafRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const urlSyncTimerRef = useRef<number | null>(null);
+  const skipNextUrlSyncRef = useRef<boolean>(false);
 
   const showToast = useCallback((message: string): void => {
     setToastMessage(message);
@@ -139,15 +141,18 @@ export function App() {
     setIsKwhTweening(false);
   }, []);
 
-  const settleKwhTween = useCallback((): void => {
+  const settleKwhTween = useCallback((): number | null => {
     if (tweenRafRef.current !== null) {
       window.cancelAnimationFrame(tweenRafRef.current);
       tweenRafRef.current = null;
       const destination = targetKwhRef.current;
       currentKwhRef.current = destination;
       setMonthlyKwh(destination);
+      setIsKwhTweening(false);
+      return destination;
     }
     setIsKwhTweening(false);
+    return null;
   }, []);
 
   const setKwhImmediate = useCallback(
@@ -267,16 +272,59 @@ export function App() {
   );
 
   useEffect(() => {
+    const handlePopState = (): void => {
+      cancelKwhTween();
+      const restored = parseUrlState(window.location.search, provinces);
+      skipNextUrlSyncRef.current = true;
+      currentKwhRef.current = restored.monthlyKwh;
+      targetKwhRef.current = restored.monthlyKwh;
+      setSelectedProvinceCode(restored.provinceCode);
+      setSelectedRegions(restored.selectedRegions);
+      setMonthlyKwh(restored.monthlyKwh);
+      setTargetKwh(restored.monthlyKwh);
+      setMode(restored.mode);
+      setCompareProvinceCode(restored.compareCode);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [cancelKwhTween, provinces]);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) {
+      return;
+    }
+    if (urlSyncTimerRef.current !== null) {
+      window.clearTimeout(urlSyncTimerRef.current);
+      urlSyncTimerRef.current = null;
+    }
+    if (skipNextUrlSyncRef.current) {
+      skipNextUrlSyncRef.current = false;
+      return;
+    }
+    if (isCurveDragging || isKwhTweening) {
       return;
     }
     const query = serializeUrlState(urlStatePayload, provinces);
     const nextUrl = `${window.location.pathname}${query}${window.location.hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(null, '', nextUrl);
+    if (nextUrl === currentUrl) {
+      return;
     }
-  }, [provinces, urlStatePayload]);
+    urlSyncTimerRef.current = window.setTimeout(() => {
+      urlSyncTimerRef.current = null;
+      try {
+        window.history.replaceState(null, '', nextUrl);
+      } catch {
+        return;
+      }
+    }, 250);
+    return () => {
+      if (urlSyncTimerRef.current !== null) {
+        window.clearTimeout(urlSyncTimerRef.current);
+        urlSyncTimerRef.current = null;
+      }
+    };
+  }, [isCurveDragging, isKwhTweening, provinces, urlStatePayload]);
 
   const handleCopyShareLink = useCallback(async (): Promise<void> => {
     try {

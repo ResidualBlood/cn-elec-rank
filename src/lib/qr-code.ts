@@ -341,15 +341,22 @@ function buildMaskedGrid(
     }
   }
 
-  for (const ar of spec.alignments) {
-    for (const ac of spec.alignments) {
-      if (reserved[ar][ac]) {
-        continue;
-      }
-      for (let dr = -2; dr <= 2; dr += 1) {
-        for (let dc = -2; dc <= 2; dc += 1) {
-          const dist = Math.max(Math.abs(dr), Math.abs(dc));
-          setFunction(ar + dr, ac + dc, dist !== 1);
+  if (spec.alignments.length > 0) {
+    const lastAlign = spec.alignments[spec.alignments.length - 1];
+    for (const ar of spec.alignments) {
+      for (const ac of spec.alignments) {
+        const onFinderCorner =
+          (ar === 6 && ac === 6) ||
+          (ar === 6 && ac === lastAlign) ||
+          (ar === lastAlign && ac === 6);
+        if (onFinderCorner) {
+          continue;
+        }
+        for (let dr = -2; dr <= 2; dr += 1) {
+          for (let dc = -2; dc <= 2; dc += 1) {
+            const dist = Math.max(Math.abs(dr), Math.abs(dc));
+            setFunction(ar + dr, ac + dc, dist !== 1);
+          }
         }
       }
     }
@@ -472,11 +479,14 @@ export function drawQrOnCanvas(
   quietModules = 2,
 ): void {
   const totalModules = matrix.size + quietModules * 2;
-  const cell = boxSize / totalModules;
+  const modulePx = Math.max(1, Math.floor(boxSize / totalModules));
+  const drawnSize = totalModules * modulePx;
+  const originX = Math.round(x + (boxSize - drawnSize) * 0.5);
+  const originY = Math.round(y + (boxSize - drawnSize) * 0.5);
 
   ctx.save();
   ctx.fillStyle = bgColor;
-  ctx.fillRect(x, y, boxSize, boxSize);
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(boxSize), Math.round(boxSize));
 
   ctx.fillStyle = fgColor;
   for (let r = 0; r < matrix.size; r += 1) {
@@ -484,9 +494,9 @@ export function drawQrOnCanvas(
       if (!matrix.modules[r][c]) {
         continue;
       }
-      const rx = x + (c + quietModules) * cell;
-      const ry = y + (r + quietModules) * cell;
-      ctx.fillRect(rx, ry, Math.ceil(cell), Math.ceil(cell));
+      const rx = originX + (c + quietModules) * modulePx;
+      const ry = originY + (r + quietModules) * modulePx;
+      ctx.fillRect(rx, ry, modulePx, modulePx);
     }
   }
   ctx.restore();

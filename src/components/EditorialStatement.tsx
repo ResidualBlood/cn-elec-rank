@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ProvinceCrossoverPoint } from '../lib/curve-data';
+import { computeCurveXMax, type ProvinceCrossoverPoint } from '../lib/curve-data';
 import {
   clampKwh,
   formatKwh,
@@ -35,7 +35,7 @@ interface EditorialStatementProps {
   isDragging: boolean;
   isKwhTweening: boolean;
   onChangeKwh: (kwh: number) => void;
-  onCancelKwhTween: () => void;
+  onCancelKwhTween: () => number | null;
   onChangeMode: (mode: CalculationMode) => void;
   onOpenProvincePicker: () => void;
   onOpenComparePicker: () => void;
@@ -189,7 +189,10 @@ export function EditorialStatement({
 
   const handleNumericFocus = (): void => {
     isInputFocusedRef.current = true;
-    onCancelKwhTween();
+    const settled = onCancelKwhTween();
+    if (settled !== null) {
+      setKwhDraft(String(settled));
+    }
   };
 
   const handleNumericInput = (raw: string): void => {
@@ -410,18 +413,24 @@ export function EditorialStatement({
                       compareResult.province.province,
                       compareResult.region,
                     );
-                    const firstCross = compareCrossovers[0];
-                    const crossText = firstCross
-                      ? `；两省在 ${firstCross.kwh} 度发生交叉（${
-                          firstCross.overtakerCode === selected.province.code
-                            ? selected.province.province
-                            : compareResult.province.province
-                        }反超${
-                          firstCross.overtakenCode === selected.province.code
-                            ? selected.province.province
-                            : compareResult.province.province
-                        }）`
-                      : '；0°–1000° 区间内两省走势无交叉';
+                    const rangeMax = computeCurveXMax(monthlyKwh);
+                    const formatCrossItem = (c: ProvinceCrossoverPoint): string => {
+                      const overtaker =
+                        c.overtakerCode === selected.province.code
+                          ? selected.province.province
+                          : compareResult.province.province;
+                      const overtaken =
+                        c.overtakenCode === selected.province.code
+                          ? selected.province.province
+                          : compareResult.province.province;
+                      return `${c.kwh} 度${overtaker}反超${overtaken}`;
+                    };
+                    const crossText =
+                      compareCrossovers.length === 0
+                        ? `；0°–${rangeMax}° 区间内两省走势无交叉`
+                        : compareCrossovers.length === 1
+                          ? `；两省在 ${formatCrossItem(compareCrossovers[0])}`
+                          : `；两省在 0°–${rangeMax}° 共发生 ${compareCrossovers.length} 次交叉（${compareCrossovers.map(formatCrossItem).join('、')}）`;
                     if (Math.abs(diffM) < 0.005) {
                       return (
                         <>
