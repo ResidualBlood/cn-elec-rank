@@ -10,7 +10,7 @@ const reader = require('./reader.cjs');
 const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
 const drawer = require('./drawer.cjs');
-const { verifyRuler, verifyRulerHistory } = require('./chapter-navigation.cjs');
+const { verifyRuler, verifyRulerHistory, verifyModalHistory } = require('./chapter-navigation.cjs');
 const { verifyCurveShareBounds, verifyCurveShareConfirmed, verifyCurveShareDesktop, verifyCurveShareLong } = require('./curve-sharing.cjs');
 const { checkNativeVisibility } = require('./visibility.cjs');
 
@@ -41,6 +41,7 @@ const storyTests = {
   'chapter ruler pointer': check(verifyRuler, desktop, 'no-preference'),
   'chapter ruler keyboard': check(verifyRuler, { width: 1920, height: 955 }, 'reduce'),
   'chapter ruler history': check(verifyRulerHistory),
+  'chapter ruler modal history': check(verifyModalHistory),
   layouts: check(stories.checkLayouts),
   chapters: check(stories.checkChapters),
   'chapter readability': check(stories.checkStoryReadability),
@@ -97,6 +98,8 @@ const paperTests = {
 };
 const pickerTests = {
   'picker desktop': check(picker.checkDesk),
+  'picker search confirmation': check(picker.checkSearchConfirmation),
+  'picker mouse sweep': check(picker.checkMouseSweep),
   'picker touch': check(picker.checkTouch),
   'picker wide and price zones': check(picker.checkWide),
   'picker 320 and zero bills': check(picker.checkSmall),

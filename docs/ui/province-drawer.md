@@ -4,6 +4,8 @@
 
 `ProvinceDrawer` 内可按原有逻辑切换价区，榜单名次和金额以实时计费结果为准。「在主图表中高亮此省」应用主省并保留详情，随后焦点回到抽屉的关闭按钮。官方来源链接仍可从详情底部在新标签打开。
 
+`handlePopState` 在浏览器历史往返时关闭详情并清除本次打开的触发记录，由目标历史条目恢复阅读位置。
+
 ```sh
 test-run --where 124 -- 'pnpm build && pnpm test:e2e --suite drawer --capture "^drawer-"'
 ```

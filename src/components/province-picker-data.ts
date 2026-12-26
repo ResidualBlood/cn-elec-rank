@@ -43,7 +43,10 @@ const PROVINCE_PINYIN: Readonly<Record<string, readonly [string, string]>> = {
 };
 
 export function normalizePickerQuery(query: string): string {
-  return query.normalize('NFKD').toLowerCase().replace(/[\p{Mark}\s'’·-]/gu, '');
+  return query.normalize('NFKD').toLowerCase()
+    .replace(/[\s'’·-]/gu, '')
+    .replace(/^sha\u030cn/u, 'shaan')
+    .replace(/\p{Mark}/gu, '');
 }
 
 export function matchesPickerQuery(code: string, name: string, query: string): boolean {

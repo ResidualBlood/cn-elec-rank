@@ -156,6 +156,67 @@ async function checkDesk(browser, base) {
   await session.close();
 }
 
+async function checkSearchConfirmation(browser, base) {
+  const session = await openPage(browser, base, desktop, { suffix: '?p=JS&k=310' });
+  const { page } = session;
+  const observations = [];
+  for (const action of ['', 'shǎn xī', 'shān xī']) {
+    await mainTrigger(page).click();
+    await search(page).fill('jiangsu');
+    await search(page).fill(action);
+    const codes = await dialog(page).locator('[data-pick-province]').evaluateAll(items => items.map(item => item.dataset.pickProvince));
+    const trial = await readout(page).getAttribute('data-preview-province');
+    if (action === 'shǎn xī') await snap(page, 'picker-toned-shaanxi');
+    await search(page).press('Enter');
+    const open = await dialog(page).isVisible();
+    if (open) await search(page).press('Escape');
+    await dialog(page).waitFor({ state: 'hidden' });
+    const rank = page.locator('.gallery-rank-row-selected');
+    const selected = await rank.getAttribute('data-province-code');
+    await waitUrl(page, { p: selected, k: '310' });
+    if (action === '') await snap(page, 'picker-cleared-search');
+    const bill = await testId(page, 'hero-monthly-bill').innerText();
+    observations.push({ action, open, matches: action ? codes : codes.length, trial: action ? trial : null, selected, bill });
+    assert.equal(bill, await testId(page, `rank-bill-${selected}`).innerText());
+  }
+  console.log(JSON.stringify({ pickerSearch: observations, url: page.url() }));
+  assert.deepEqual(observations.map(({ bill, ...result }) => result), [
+    { action: '', open: true, matches: 31, trial: null, selected: 'JS' },
+    { action: 'shǎn xī', open: false, matches: ['SN'], trial: 'SN', selected: 'SN' },
+    { action: 'shān xī', open: false, matches: ['SX'], trial: 'SX', selected: 'SX' },
+  ]);
+  await session.close();
+}
+
+async function checkMouseSweep(browser, base) {
+  const session = await openPage(browser, base, desktop, { suffix: '?p=JS&k=310' });
+  const { page } = session;
+  await mainTrigger(page).click();
+  const baseline = await snapshot(page);
+  const [first, second, third] = await Promise.all(['BJ', 'TJ', 'HE'].map(code => center(choice(page, code))));
+  for (const last of [{ x: 5, y: 10 }, third]) {
+    await page.mouse.move(first.x, first.y);
+    await page.mouse.down();
+    await preview(page, 'BJ');
+    await page.mouse.move(second.x, second.y);
+    await preview(page, 'TJ');
+    if (last === third) await snap(page, 'picker-mouse-sweep-tianjin');
+    await page.mouse.move(last.x, last.y);
+    if (last === third) await preview(page, 'HE');
+    assert.deepEqual(await snapshot(page), baseline);
+    await page.mouse.up();
+    if (last !== third) assert.deepEqual(await snapshot(page), baseline);
+  }
+  const open = await dialog(page).isVisible();
+  await snap(page, 'picker-mouse-sweep-release');
+  console.log(JSON.stringify({ pickerMouseSweep: { first, second, third, open, before: baseline, after: await snapshot(page) } }));
+  assert.equal(open, false, 'a primary mouse sweep commits the province under the release point');
+  await waitUrl(page, { p: 'HE', k: '310' });
+  await checkSelection(page, 'HE', '河北', await testId(page, 'rank-bill-HE').innerText());
+  await focusIs(mainTrigger(page));
+  await session.close();
+}
+
 async function checkTouch(browser, base) {
   const session = await openPage(browser, base, phone, {
     motion: 'no-preference',
@@ -372,4 +433,4 @@ async function checkSmall(browser, base) {
   await session.close();
 }
 
-module.exports = { checkDesk, checkTouch, checkWide, checkSmall };
+module.exports = { checkDesk, checkSearchConfirmation, checkMouseSweep, checkTouch, checkWide, checkSmall };

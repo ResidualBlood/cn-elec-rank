@@ -436,6 +436,10 @@ export function App() {
         : { ...entryState.storySelections };
       previewAnchorRef.current = null;
       setShareCard(null);
+      recordPickerTrigger(null);
+      setPickerMode(null);
+      recordDrawerTrigger(null);
+      setDrawerProvinceCode(null);
       recordReaderTrigger(null);
       setStoryReader(null);
       setStoryReturn(restoredStory ?? null);
@@ -468,7 +472,7 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [cancelKwhTween, cancelUrlSync, provinces, recordReaderTrigger]);
+  }, [cancelKwhTween, cancelUrlSync, provinces, recordDrawerTrigger, recordPickerTrigger, recordReaderTrigger]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) {

@@ -20,7 +20,7 @@ interface ProvincePickerModalProps {
   onClose: () => void;
 }
 
-interface TouchChoice {
+interface PointerChoice {
   id: number;
   x: number;
   y: number;
@@ -47,8 +47,8 @@ export function ProvincePickerModal({
   const dialogRef = useModalDialog();
   const searchRef = useRef<HTMLInputElement>(null);
   const directoryRef = useRef<HTMLDivElement>(null);
-  const touchRef = useRef<TouchChoice | null>(null);
-  const suppressTouchClick = useRef(false);
+  const pressRef = useRef<PointerChoice | null>(null);
+  const suppressPointerClick = useRef(false);
   const composingRef = useRef(false);
   const [query, setQuery] = useState('');
   const [pointedCode, setPointedCode] = useState<string | null>(selectedProvinceCode);
@@ -83,7 +83,7 @@ export function ProvincePickerModal({
     const fromSearch = event.currentTarget === searchRef.current;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (!ambiguous && previewCode) select(previewCode);
+      if (!ambiguous && previewCode && (!fromSearch || normalized || navigated)) select(previewCode);
       return;
     }
 
@@ -105,10 +105,9 @@ export function ProvincePickerModal({
   function onPointerDown(event: PointerEvent<HTMLDivElement>): void {
     const option = optionAt(event.target instanceof Element ? event.target : null);
     if (!option || !event.isPrimary || event.button !== 0) return;
-    suppressTouchClick.current = false;
-    if (event.pointerType === 'mouse') return;
+    suppressPointerClick.current = false;
     const code = option.dataset.pickProvince!;
-    touchRef.current = {
+    pressRef.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
@@ -122,7 +121,8 @@ export function ProvincePickerModal({
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>): void {
-    if (event.pointerType === 'mouse') {
+    const press = pressRef.current;
+    if (!press && event.pointerType === 'mouse') {
       const code = optionAt(event.target instanceof Element ? event.target : null)?.dataset.pickProvince;
       if (code && code !== previewCode) {
         setPointedCode(code);
@@ -130,30 +130,29 @@ export function ProvincePickerModal({
       }
       return;
     }
-    const touch = touchRef.current;
-    if (!touch || touch.id !== event.pointerId) return;
+    if (!press || press.id !== event.pointerId) return;
     const code = optionAt(document.elementFromPoint(event.clientX, event.clientY))?.dataset.pickProvince;
-    touch.moved ||= code !== touch.startCode || Math.hypot(event.clientX - touch.x, event.clientY - touch.y) >= 7;
+    press.moved ||= code !== press.startCode || Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 7;
     if (code) setPointedCode(code);
   }
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>): void {
-    const touch = touchRef.current;
-    if (!touch || touch.id !== event.pointerId) return;
-    touchRef.current = null;
+    const press = pressRef.current;
+    if (!press || press.id !== event.pointerId) return;
+    pressRef.current = null;
     const code = optionAt(document.elementFromPoint(event.clientX, event.clientY))?.dataset.pickProvince;
-    if (code === touch.startCode && !touch.moved) return;
-    suppressTouchClick.current = true;
+    if (code === press.startCode && !press.moved) return;
+    suppressPointerClick.current = true;
     if (code) select(code);
-    else setPointedCode(touch.previousCode);
+    else setPointedCode(press.previousCode);
   }
 
-  function cancelTouch(event: PointerEvent<HTMLDivElement>): void {
-    const touch = touchRef.current;
-    if (!touch || touch.id !== event.pointerId) return;
-    touchRef.current = null;
-    suppressTouchClick.current = true;
-    setPointedCode(touch.previousCode);
+  function cancelPress(event: PointerEvent<HTMLDivElement>): void {
+    const press = pressRef.current;
+    if (!press || press.id !== event.pointerId) return;
+    pressRef.current = null;
+    suppressPointerClick.current = true;
+    setPointedCode(press.previousCode);
   }
 
   return (
@@ -242,7 +241,7 @@ export function ProvincePickerModal({
             )}
           </div>
           <p className="picker-instructions" id={id + '-instructions'}>
-            <span className="picker-instructions-mouse">悬停或用方向键试算，点击或按回车选定</span>
+            <span className="picker-instructions-mouse">悬停或用方向键试算。点击、拖动后松手或按回车选定</span>
             <span className="picker-instructions-touch">轻点选省，或按住滑动，松手选定</span>
           </p>
         </header>
@@ -253,8 +252,8 @@ export function ProvincePickerModal({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={cancelTouch}
-          onLostPointerCapture={cancelTouch}
+          onPointerCancel={cancelPress}
+          onLostPointerCapture={cancelPress}
           onContextMenu={(event) => {
             if (optionAt(event.target instanceof Element ? event.target : null)) event.preventDefault();
           }}
@@ -288,8 +287,8 @@ export function ProvincePickerModal({
                       data-current={province.code === selectedProvinceCode}
                       className="picker-option"
                       onClick={(event) => {
-                        if (event.detail && suppressTouchClick.current) {
-                          suppressTouchClick.current = false;
+                        if (event.detail && suppressPointerClick.current) {
+                          suppressPointerClick.current = false;
                           return;
                         }
                         select(province.code);

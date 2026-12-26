@@ -152,4 +152,39 @@ async function verifyRulerHistory(browser, base) {
   await run.close();
 }
 
-module.exports = { verifyRuler, verifyRulerHistory };
+async function verifyModalHistory(browser, base) {
+  const results = [];
+  for (const [target, testId, trigger] of [
+    ['ranking', 'province-drawer', page => page.getByTestId('rank-row-GD')],
+    ['statement', 'province-picker-modal', page => page.locator('#statement .inline-prov-trigger')],
+  ]) {
+    const run = await openPage(browser, base, { width: 1440, height: 900 }, { suffix: '?p=JS&k=310#curve' });
+    const { page } = run;
+    await page.evaluate(() => document.fonts.ready);
+    await waitForRest(page);
+    const start = await position(page);
+    const initial = await reading(page);
+    await chapter(page, target).click();
+    await waitAt(page, target);
+    await trigger(page).click();
+    const dialog = page.getByTestId(testId);
+    await dialog.waitFor();
+    const opened = await position(page);
+    await page.goBack();
+    await page.waitForURL('**#curve');
+    await waitForRest(page);
+    const stayedOpen = await dialog.isVisible();
+    if (stayedOpen) await page.keyboard.press('Escape');
+    await waitForRest(page);
+    const back = await position(page);
+    await snap(page, 'ruler-modal-history-' + target);
+    results.push({ target, stayedOpen, start, opened, back, bill: await reading(page) });
+    assert.deepEqual(await reading(page), initial);
+    await run.close();
+  }
+  console.log(JSON.stringify({ rulerModalHistory: results }));
+  assert.ok(results.every(result => !result.stayedOpen && result.back.hash === '#curve' &&
+    Math.abs(result.back.y - result.start.y) <= 2), JSON.stringify(results));
+}
+
+module.exports = { verifyRuler, verifyRulerHistory, verifyModalHistory };
