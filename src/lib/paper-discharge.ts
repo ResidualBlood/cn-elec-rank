@@ -4,6 +4,7 @@ const COBALT = '#4d5ead';
 const INDIGO = '#3e4285';
 const PAPER_LIGHT = '#fffdf1';
 const TAU = 2 * Math.PI;
+const GLOW_STAMP_SIZE = 256;
 
 interface DischargeFibre {
   angle: number;
@@ -37,22 +38,40 @@ function drawPaperLight(
   ctx.fillRect(-radius, -radius, 2 * radius, 2 * radius);
 }
 
-export function drawPaperGlow(
-  ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, opacity: number,
-  width: number, height: number,
-): void {
-  const ink = ctx.createRadialGradient(x, y, 0, x, y, radius);
+export function makePaperGlow(): HTMLCanvasElement | null {
+  const stamp = document.createElement('canvas');
+  stamp.width = stamp.height = GLOW_STAMP_SIZE;
+  const ctx = stamp.getContext('2d');
+  if (!ctx) return null;
+  const middle = GLOW_STAMP_SIZE / 2;
+  const ink = ctx.createRadialGradient(middle, middle, 0, middle, middle, middle);
   ink.addColorStop(0, '#fff2dc');
   ink.addColorStop(0.47, '#fff8e7');
   ink.addColorStop(0.84, '#fffdf2');
   ink.addColorStop(0.95, '#fffdf3');
   ink.addColorStop(1, '#fffdf300');
+  ctx.fillStyle = ink;
+  ctx.fillRect(0, 0, stamp.width, stamp.height);
+  return stamp;
+}
+
+export function drawPaperGlow(
+  ctx: CanvasRenderingContext2D, stamp: HTMLCanvasElement | null, x: number, y: number,
+  radius: number, opacity: number, width: number, height: number,
+): void {
+  if (!stamp) return;
   const left = Math.max(0, x - radius);
   const top = Math.max(0, y - radius);
+  const w = Math.min(width, x + radius) - left;
+  const h = Math.min(height, y + radius) - top;
+  const scale = stamp.width / (radius * 2);
+  ctx.save();
   ctx.globalAlpha = opacity;
-  ctx.fillStyle = ink;
-  ctx.fillRect(left, top, Math.min(width, x + radius) - left, Math.min(height, y + radius) - top);
-  ctx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(stamp, (left - x + radius) * scale, (top - y + radius) * scale,
+    w * scale, h * scale, left, top, w, h);
+  ctx.restore();
 }
 
 function drawPaperFolds(ctx: CanvasRenderingContext2D, radius: number, tension: number, opacity: number): void {

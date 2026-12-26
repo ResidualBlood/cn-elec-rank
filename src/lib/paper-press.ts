@@ -1,5 +1,5 @@
 import { curvePointerIntent } from './curve-pointer';
-import { drawPaperCharge, drawPaperDischarge, drawPaperGlow, makeDischargeFibres } from './paper-discharge';
+import { drawPaperCharge, drawPaperDischarge, drawPaperGlow, makeDischargeFibres, makePaperGlow } from './paper-discharge';
 
 const CHARGE_VISIBLE_MS = 760;
 const RELEASE_MIN_MS = 1650;
@@ -50,6 +50,7 @@ export class PaperPress {
   private consumedCurveId: number | null = null;
   private scrollAnchor = 0;
   private readonly fibres;
+  private glow: HTMLCanvasElement | null | undefined;
 
   constructor(random: () => number) {
     this.fibres = makeDischargeFibres(random);
@@ -99,6 +100,10 @@ export class PaperPress {
   }
 
   cancel(): void {
+    const hold = this.hold;
+    if (hold?.onCurve && performance.now() - hold.since >= RELEASE_MIN_MS) {
+      this.consumedCurveId = hold.id;
+    }
     this.hold = null;
     this.discharge = null;
   }
@@ -127,6 +132,9 @@ export class PaperPress {
       if (now - hold.since >= AUTO_DISCHARGE_MS) this.release(hold, now, true);
     }
     const discharge = this.discharge;
+    const holdingCharge = hold && !hold.fired && now - hold.since >= CHARGE_VISIBLE_MS;
+    if (!discharge && !holdingCharge) return 0;
+    if (this.glow === undefined) this.glow = makePaperGlow();
     const scale = Math.max(0.72, Math.min(1.35, height / 900));
     if (discharge) {
       const { x, y, energy, burst } = discharge;
@@ -139,7 +147,7 @@ export class PaperPress {
       if (burst && age < RECOIL_MS) {
         const recoil = age / RECOIL_MS;
         const radius = (100 + 105 * energy) * (1 - recoil * 0.67) * scale;
-        drawPaperGlow(ctx, x, y, radius, 0.25 + 0.58 * recoil, width, height);
+        drawPaperGlow(ctx, this.glow, x, y, radius, 0.25 + 0.58 * recoil, width, height);
         drawPaperCharge(ctx, this.fibres, x, y, scale, energy, now, recoil);
         return 0.11 * energy + 0.24 * recoil;
       }
@@ -149,16 +157,16 @@ export class PaperPress {
         const spread = 1 - Math.pow(Math.max(0, 1 - progress * 1.9), 2.35);
         const radius = 40 * scale + reach * spread * 1.07;
         const fade = Math.min(1, (1 - progress) / 0.43);
-        drawPaperGlow(ctx, x, y, radius, 0.94 * Math.sqrt(fade), width, height);
+        drawPaperGlow(ctx, this.glow, x, y, radius, 0.94 * Math.sqrt(fade), width, height);
         drawPaperDischarge(ctx, this.fibres, x, y, scale, radius, energy, progress);
         return 0.33 * fade;
       }
       this.discharge = null;
     }
-    if (hold && !hold.fired && now - hold.since >= CHARGE_VISIBLE_MS) {
+    if (holdingCharge) {
       const { x, y } = hold;
       const charge = chargeAt(now - hold.since);
-      if (charge > 0) drawPaperGlow(ctx, x, y, (85 + 125 * charge) * scale, 0.25 * charge, width, height);
+      if (charge > 0) drawPaperGlow(ctx, this.glow, x, y, (85 + 125 * charge) * scale, 0.25 * charge, width, height);
       drawPaperCharge(ctx, this.fibres, x, y, scale, charge, now);
       return 0.14 * charge ** 1.45;
     }

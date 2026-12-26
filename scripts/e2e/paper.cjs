@@ -24,8 +24,8 @@ async function monitor(page) {
           const node = event.target;
           paperAcceptance.events.push({
             type, time: performance.timeOrigin + event.timeStamp, x: event.clientX, y: event.clientY,
-            target: node.getAttribute('data-testid') || node.id || node.localName,
-            chart: node.matches('[data-testid="tariff-curve-canvas"]'), scroll: scrollY,
+            target: node instanceof Element ? node.getAttribute('data-testid') || node.id || node.localName : null,
+            chart: node instanceof Element && node.matches('[data-testid="tariff-curve-canvas"]'), scroll: scrollY,
           });
         }
       }, { capture: true, passive: true });
@@ -195,6 +195,7 @@ async function phaseEvidence(page, name, point, keep, {
     charge: automatic ? [down + 3300, down + 4900] : [down + 1100, up],
     burst: [pivot + 200, pivot + 880],
     scatter: [pivot + 900, pivot + 1480],
+    ...(automatic && { release: [up + 70, up + 2090] }),
     settled: [up + 2220, up + 2840],
   };
   const samples = [before];
@@ -243,7 +244,8 @@ async function phaseEvidence(page, name, point, keep, {
   await save('hold-' + name + '.json',
     JSON.stringify({ point, startPoint, location, end, events, heldMs: up - down, report, timeline }, null, 2));
   console.log(JSON.stringify({ hold: name, point, location, end, heldMs: Math.round(up - down), report, timeline }));
-  const [, start, charge, burst, scatter, settled] = report;
+  const [, start, charge, burst, scatter] = report;
+  const settled = report.at(-1);
   assert.ok(charge.close >= 85 && charge.close >= start.close + 45, 'visible charge on the paper while held');
   assert.ok(burst.warm >= 75 && burst.cool >= 45 && burst.light >= 95, 'outward warm and cool discharge with paper light');
   assert.ok(scatter.warm + scatter.cool >= 60, 'scattering fibres in the composite');
@@ -254,10 +256,15 @@ async function phaseEvidence(page, name, point, keep, {
     const advancing = timeline.find(frame => frame.actual >= 5200 && frame.actual < 6200 &&
       frame.sweep[0] > frame.sweep[2] + 15);
     assert.ok(advancing, 'the leading edge reaches the near paper before the far corner');
-    const far = timeline.find(frame => frame.actual >= 5700 && frame.actual < 7100 &&
-      frame.sweep[2] >= -5);
-    assert.ok(far, 'light reaches the far corner before returning to rest');
+    assert.ok(timeline.some(frame => frame.actual >= 4900 && frame.actual < 6200 && frame.sweep[2] <= -15),
+      'the far corner darkens before the front arrives');
+    assert.ok(timeline.some(frame => frame.actual >= 5700 && frame.actual < 7100 && frame.sweep[2] >= 6),
+      'the far corner gets brighter than the resting paper');
     assert.ok(timeline.at(-1).sweep.every(value => Math.abs(value) < 8), 'settled while the left button is still held');
+    const afterRelease = metrics.filter((_, index) => phases[index] === 'release');
+    assert.ok(afterRelease.length >= 4);
+    assert.ok(afterRelease.every(frame => frame.close < charge.close / 4 &&
+      frame.sweep.every(value => Math.abs(value) < 8)), 'releasing the used hold does not discharge a second time');
   }
 }
 
@@ -388,7 +395,13 @@ async function guards(browser, base) {
   await page.waitForFunction(selector => Number(document.querySelector(selector).getAttribute('aria-valuenow')) > 640, curve);
   await page.waitForFunction(selector =>
     new URL(location.href).searchParams.get('k') === document.querySelector(selector).getAttribute('aria-valuenow'), curve);
+  const clicked = await state(page);
+  await page.locator('[data-kwh-preset="300"]').click();
+  await page.waitForFunction(selector => document.querySelector(selector).getAttribute('aria-valuenow') === '300' &&
+    document.querySelector('[data-testid="hero-monthly-bill"]').textContent === '¥161.99' &&
+    !new URL(location.href).searchParams.has('k'), curve);
   const changed = await state(page);
+  assert.notEqual(changed.usage, clicked.usage, 'cancelled press starts from a different usage than a plot click');
 
   await page.mouse.move(point.x, point.y);
   await page.mouse.down({ button: 'left' });
@@ -412,9 +425,21 @@ async function guards(browser, base) {
   await plainPaper(page, 'motion preference change during hold');
   assert.equal(await paper.getAttribute('data-frame-count'), frames);
   await page.mouse.up({ button: 'left' });
+  assert.deepEqual(await state(page), changed);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.waitForTimeout(750);
   await plainPaper(page, 'new motion preference does not resume the hold');
+
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down({ button: 'left' });
+  await page.waitForTimeout(1850);
+  assert.ok(await paperLight(page) > 0.01);
+  await page.mouse.wheel(0, 105);
+  await page.waitForFunction(() => scrollY >= 95);
+  await page.mouse.up({ button: 'left' });
+  await page.waitForTimeout(550);
+  await plainPaper(page, 'the wheel cancels the held charge and scrolls');
+  assert.deepEqual(await state(page), changed);
 
   await at(page, page.locator('#statement'), 75);
   const input = page.locator('#kwh-input');
