@@ -66,6 +66,8 @@ const openingTests = {
   'preview takeover': check(opening.previewTakeover),
   '320 px endpoints': check(opening.endpoints, { width: 320, height: 700 }),
   '393 px endpoints': check(opening.endpoints, phone),
+  'desktop curve end labels': check(opening.endLabelInput, desktop),
+  'phone curve end labels': check(opening.endLabelInput, phone),
   'bill deep link': check(opening.deepLinks),
   'replay boundary': check(opening.race),
   'visibility and reduced motion': check(opening.reducedAndHidden),

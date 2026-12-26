@@ -15,6 +15,14 @@ interface EndLabel {
   compared: boolean;
 }
 
+export interface CurveEndLabelHit {
+  provinceCode: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 interface EndLabelGeometry {
   width: number;
   plotTop: number;
@@ -78,10 +86,10 @@ export function drawCurveEndLabels(
   horizonY: number,
   opacity: number,
   font: string,
-): void {
-  if (opacity <= 0) {
-    return;
-  }
+  hoveredCode: string | null,
+): CurveEndLabelHit[] {
+  if (opacity <= 0) return [];
+  const hits: CurveEndLabelHit[] = [];
   const callouts = resolveCalloutLayout(
     labels.map((item) => ({
       ...item,
@@ -123,16 +131,20 @@ export function drawCurveEndLabels(
 
     ctx.globalAlpha = opacity;
     ctx.font = `${item.isSelected || compared ? 700 : 500} ${geo.isCompact ? 12 : 11.5}px ${font}`;
-    if (geo.isCompact && item.isSelected) {
-      const width = Math.min(ctx.measureText(item.label).width, textWidth - 5);
-      ctx.fillStyle = '#292520';
+    const badge = geo.isCompact && item.isSelected;
+    const lineWidth = textWidth - (badge ? 5 : 0);
+    const width = Math.min(ctx.measureText(item.label).width, lineWidth);
+    if (badge || item.provinceCode === hoveredCode) {
+      ctx.fillStyle = badge ? '#292520' : '#eee2cc';
       ctx.fillRect(textX - 4, item.y - 8.5, width + 8, 17);
-      ctx.fillStyle = '#FDFBF7';
-      ctx.fillText(item.label, textX, item.y, textWidth - 5);
-    } else {
-      ctx.fillStyle = fill;
-      ctx.fillText(item.label, textX, item.y, textWidth);
     }
+    ctx.fillStyle = badge ? '#FDFBF7' : fill;
+    ctx.fillText(item.label, textX, item.y, lineWidth);
+    hits.push({
+      provinceCode: item.provinceCode, left: textX - 4, right: textX + width + 4,
+      top: item.y - 9, bottom: item.y + 9,
+    });
   }
   ctx.restore();
+  return hits;
 }

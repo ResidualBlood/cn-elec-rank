@@ -5,8 +5,8 @@ const mobile = { width: 393, height: 852 };
 const desktop = { width: 1440, height: 900 };
 const meter = '[data-testid="tariff-curve-canvas"]';
 
-async function watch(page) {
-  await page.addInitScript(selector => {
+async function watch(page, trackLabels = false) {
+  await page.addInitScript(({ selector, trackLabels }) => {
     const frames = [];
     const history = [];
     const transitions = [];
@@ -14,6 +14,8 @@ async function watch(page) {
     let ticks = [];
     let hint = '';
     let upperEndpoint = null;
+    let endHeading = null;
+    let endLabels = [];
     const proto = CanvasRenderingContext2D.prototype;
     const drawText = proto.fillText;
     const arc = proto.arc;
@@ -32,6 +34,19 @@ async function watch(page) {
           ticks.push({ label, left, right: left + size, y });
         }
         if (label.includes('度')) hint = label;
+        if (trackLabels && other.length && this.textAlign === 'left') {
+          const match = label.match(/^([\p{Script=Han}·]+)(?:\s+(\d+\.\d{3}))?$/u);
+          if (match || /^\d+ 度时 · 元\/度$/.test(label)) {
+            const natural = this.measureText(label).width;
+            const width = Math.min(natural, other[0]);
+            if (match) {
+              const nameWidth = width * this.measureText(match[1]).width / natural;
+              endLabels.push({ label, left: x, y, width, nameWidth });
+            } else {
+              endHeading = { left: x, y, width };
+            }
+          }
+        }
       }
       return drawText.call(this, label, x, y, ...other);
     };
@@ -68,7 +83,7 @@ async function watch(page) {
         url: location.search + location.hash,
         fonts: document.fonts.status,
         scroll: scrollY,
-        glyphs, ticks, hint, upperEndpoint,
+        glyphs, ticks, hint, upperEndpoint, ...(trackLabels && { endHeading, endLabels }),
       };
     };
     const observer = new MutationObserver(records => {
@@ -82,6 +97,7 @@ async function watch(page) {
         glyphs = '';
         ticks = [];
         hint = '';
+        endLabels = [];
       }
     });
     observer.observe(document, { attributes: true, attributeFilter: ['data-frame-count', 'data-story-tone'], subtree: true });
@@ -93,7 +109,7 @@ async function watch(page) {
       };
     }
     window.trace = { frames, read, history, transitions };
-  }, meter);
+  }, { selector: meter, trackLabels });
 }
 
 function assertDemo(frame, kwh, expensive, average, bill) {
@@ -379,6 +395,132 @@ async function endpoints(browser, base, viewport) {
   await run.close();
 }
 
+async function labelPoint(page, name, part) {
+  await page.waitForFunction(name => trace.frames.at(-1)?.endLabels.some(tag => tag.label.startsWith(name)), name);
+  return page.evaluate(([selector, name, part]) => {
+    const canvas = document.querySelector(selector);
+    const box = canvas.getBoundingClientRect();
+    const tag = trace.frames.at(-1).endLabels.find(item => item.label.startsWith(name));
+    const localX = tag.left + (part === 'price' ? (tag.nameWidth + tag.width) / 2 : tag.nameWidth / 2);
+    return { x: box.left + localX, y: box.top + tag.y, tag };
+  }, [meter, name, part]);
+}
+
+function overlaps(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+async function endLabelInput(browser, base, viewport) {
+  const phone = viewport.width < 720;
+  const name = phone ? '新疆' : '海南';
+  const province = phone ? 'XJ' : 'HI';
+  const run = await openPage(browser, base, viewport, {
+    motion: 'no-preference', beforeNavigation: page => watch(page, true),
+    suffix: phone ? '?k=300&p=JS&c=XZ' : '?k=300&p=JS&c=BJ',
+  });
+  const { page, context } = run;
+  const tag = await labelPoint(page, name, phone ? 'name' : 'price');
+  const before = await current(page);
+  const prefix = phone ? 'curve-label-phone' : 'curve-label-desktop';
+  await snap(page, prefix + '-before');
+
+  let hover = null;
+  if (!phone) {
+    const tooltip = page.getByTestId('curve-hover-tooltip');
+    const reading = page.getByTestId('curve-current-reading');
+    const compare = page.getByTestId('curve-current-compare');
+    await page.mouse.move(1198, 205);
+    await tooltip.waitFor();
+    const bounds = await tooltip.boundingBox();
+    const box = await page.locator(meter).boundingBox();
+    const heading = await page.evaluate(() => trace.frames.at(-1).endHeading);
+    const headingBox = { x: box.x + heading.left, y: box.y + heading.y - 7, width: heading.width, height: 14 };
+    hover = {
+      tooltip: await tooltip.innerText(), pressed: await current(page), bounds, headingBox,
+      compareOnCurve: await compare.innerText(),
+      coversReading: overlaps(bounds, await reading.boundingBox()), coversHeading: overlaps(bounds, headingBox),
+    };
+    await snap(page, prefix + '-near-reading');
+    await page.mouse.move(40, 30);
+    await tooltip.waitFor({ state: 'hidden' });
+    hover.left = await current(page);
+    await page.mouse.move(tag.x, tag.y);
+    await page.waitForTimeout(220);
+    hover.endLabel = await current(page);
+    hover.compareOnLabel = await compare.innerText();
+    hover.hasTooltipOnEndLabel = await tooltip.isVisible();
+    await snap(page, prefix + '-price-hover');
+    await page.mouse.click(tag.x, tag.y);
+  } else {
+    await page.touchscreen.tap(tag.x, tag.y);
+  }
+  await page.waitForTimeout(430);
+  const selected = await current(page);
+  await snap(page, prefix + '-selected');
+  await writeTrace(prefix, { before, hover, tag, selected });
+  assert.equal(selected.province, province, 'tapping the visible label confirms its province');
+  assert.equal(selected.kwh, 300, 'the label does not set the axis to its endpoint kWh');
+  assert.equal(selected.bill, phone ? '¥117.00' : '¥188.78');
+  assert.equal(selected.compare, phone ? 'XZ' : 'BJ');
+  const selectedUrl = new URL(page.url());
+  assert.equal(selectedUrl.searchParams.get('p'), province);
+  assert.ok(selectedUrl.searchParams.get('k') === null || selectedUrl.searchParams.get('k') === '300');
+  assert.equal(selectedUrl.searchParams.get('c'), phone ? 'XZ' : 'BJ');
+
+  if (phone) {
+    const cdp = await context.newCDPSession(page);
+    const topTag = await labelPoint(page, '西藏', 'name');
+    await touchEvent(cdp, 'touchStart', topTag.x, topTag.y);
+    await touchEvent(cdp, 'touchMove', topTag.x, topTag.y - 45);
+    await touchEvent(cdp, 'touchMove', topTag.x, topTag.y - 155);
+    await touchEvent(cdp, 'touchEnd');
+    await nominal(page, () => scrollY > 45);
+    const swiped = await current(page);
+    await writeTrace(prefix + '-vertical', { swiped, topTag });
+    assert.equal(swiped.province, province);
+    assert.equal(swiped.kwh, 300);
+    await cdp.detach();
+  } else {
+    assert.match(hover.tooltip, /海南.*975 度/s);
+    assert.match(hover.pressed.readout, /预览.*海南.*0\.629/s);
+    assert.match(hover.endLabel.readout, /预览.*海南.*0\.629/s);
+    for (const comparison of [hover.compareOnCurve, hover.compareOnLabel]) {
+      assert.match(comparison, /北京 0\.498 元\/度/);
+      assert.match(comparison, /江苏较北京月费多 12\.50 元/);
+    }
+    assert.equal(hover.hasTooltipOnEndLabel, false);
+    assert.equal(hover.coversReading || hover.coversHeading, false, 'the local cursor tooltip clears the reading and endpoint units');
+    for (const reading of [hover.pressed, hover.left, hover.endLabel]) {
+      assert.equal(reading.bill, before.bill);
+      assert.equal(reading.url, before.url);
+      assert.equal(reading.province, before.province);
+    }
+    assert.doesNotMatch(hover.left.readout, /预览/);
+    const other = await labelPoint(page, '新疆', 'name');
+    await page.mouse.move(other.x, other.y);
+    const settled = await current(page);
+    await page.mouse.down({ button: 'left' });
+    await page.waitForTimeout(1840);
+    assert.equal(await page.locator('.ambient-paper-press-core').isVisible(), false);
+    await page.mouse.up({ button: 'left' });
+    await actual(page, 300, 'XJ');
+    assert.equal((await current(page)).compare, settled.compare);
+    const box = await measure(page, meter);
+    const tick = await page.evaluate(() => trace.frames.at(-1).ticks.find(item => item.label === '1000 度'));
+    assert.ok(tick);
+    await page.mouse.click(box.x + (tick.left + tick.right) / 2, box.y + tick.y);
+    await actual(page, 1000, 'XJ');
+    await page.waitForURL(url =>
+      url.searchParams.get('k') === '1000' && url.searchParams.get('p') === 'XJ' &&
+      url.searchParams.get('c') === 'BJ');
+    const actualTick = await current(page);
+    assert.equal(actualTick.bill, '¥390.00');
+    await writeTrace(prefix + '-tick', { tick, actual: actualTick, settledUrl: page.url() });
+    await snap(page, prefix + '-tick');
+  }
+  await run.close();
+}
+
 async function deepLinks(browser, base) {
   const run = await openPage(browser, base, mobile, {
     motion: 'no-preference', beforeNavigation: watch, suffix: '?p=GD&r=GD:gd-9&k=1845&m=summer_jul&c=XZ#statement',
@@ -487,4 +629,4 @@ async function reducedAndHidden(browser, base) {
   await hidden.close();
 }
 
-module.exports = { deepLinks, desktop, endpoints, gestures, mobile, previewTakeover, race, reducedAndHidden, takeover, timeline, weakFonts };
+module.exports = { endLabelInput, deepLinks, desktop, endpoints, gestures, mobile, previewTakeover, race, reducedAndHidden, takeover, timeline, weakFonts };

@@ -23,7 +23,7 @@ import {
   formatYuan,
   getModeLabel,
 } from '../lib/format';
-import { isPaperPressEvent, reserveCurveGrip } from '../lib/paper-press';
+import { isPaperPressEvent, reserveCurvePress } from '../lib/paper-press';
 import {
   calcProvinceBill,
   type CalculationMode,
@@ -32,7 +32,7 @@ import {
 } from '../lib/tariff-calc';
 import { prefersReducedMotion } from '../lib/useScrollReveal';
 import { layoutCurveAxisLabels } from './curve-axis-labels';
-import { buildCurveEndLabels, drawCurveEndLabels } from './curve-end-labels';
+import { buildCurveEndLabels, drawCurveEndLabels, type CurveEndLabelHit } from './curve-end-labels';
 import { drawMeter, drawMeterCue } from './curve-meter';
 
 interface TariffCurveStageProps {
@@ -50,13 +50,19 @@ interface TariffCurveStageProps {
   onDraggingChange?: (dragging: boolean) => void;
 }
 
-interface HoverInfo {
+interface HoverPoint {
   name: string;
   kwh: number;
   avgPrice: number;
   deltaPrice: number;
   x: number;
   y: number;
+  below: boolean;
+}
+
+interface HoverInfo {
+  code: string;
+  point: HoverPoint | null;
 }
 
 interface LayoutGeometry {
@@ -408,6 +414,9 @@ export function TariffCurveStage({
 }: TariffCurveStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const readingRef = useRef<HTMLDivElement | null>(null);
+  const endLabelHits = useRef<CurveEndLabelHit[]>([]);
+  const endTickHit = useRef<{ left: number; right: number; baseline: number } | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -422,6 +431,8 @@ export function TariffCurveStage({
     lockedXMax: number;
     curveCode: string | null;
     startedOnKnob: boolean;
+    startedOnLabel: boolean;
+    startedOnEndTick: boolean;
   }>({
     active: false,
     pointerId: -1,
@@ -436,6 +447,8 @@ export function TariffCurveStage({
     lockedXMax: DEFAULT_X_MAX,
     curveCode: null,
     startedOnKnob: false,
+    startedOnLabel: false,
+    startedOnEndTick: false,
   });
 
   const [containerWidth, setContainerWidth] = useState(() =>
@@ -948,10 +961,13 @@ export function TariffCurveStage({
           labels: layoutCurveAxisLabels(cd.xTicks, xScale, (text) => ctx.measureText(text).width),
         };
       }
+      const axisBaseline = geo.plotBottom + 40;
       for (const label of axisLayout.labels) {
         ctx.textAlign = label.align;
-        ctx.fillText(label.text, label.x, geo.plotBottom + 40);
+        ctx.fillText(label.text, label.x, axisBaseline);
       }
+      const terminal = axisLayout.labels.at(-1);
+      endTickHit.current = terminal ? { left: terminal.left, right: terminal.right, baseline: axisBaseline } : null;
 
       ctx.restore();
 
@@ -1085,7 +1101,7 @@ export function TariffCurveStage({
       drawEnvelopeEdge(upperYs, 'rgba(232, 99, 67, 0.56)', 'rgba(75, 99, 191, 0.44)');
       drawEnvelopeEdge(lowerYs, 'rgba(232, 99, 67, 0.44)', 'rgba(61, 82, 168, 0.39)');
 
-      const hoveredCode = hoveredCodeRef.current;
+      const hoveredCode = showingDemo || held || dragStateRef.current.active ? null : hoveredCodeRef.current;
       const provincePaths = Array.from({ length: 4 }, () => new Path2D());
       for (const series of cd.series) {
         const code = series.province.code;
@@ -1313,7 +1329,21 @@ export function TariffCurveStage({
 
       ctx.restore();
 
-      drawCurveEndLabels(
+      const hoveredPrices = hoveredCode ? anim.prices.get(hoveredCode) : null;
+      if (hoveredPrices) {
+        const y = yScale(samplePriceAtKwh(hoveredPrices, cd.sampleKwhs, kwh));
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(caliperX, y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#FDFBF7';
+        ctx.fill();
+        ctx.strokeStyle = '#A86835';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      endLabelHits.current = drawCurveEndLabels(
         ctx,
         geo,
         labels,
@@ -1322,6 +1352,7 @@ export function TariffCurveStage({
         horizonY,
         revealFraction(focusReveal - 0.55, 0.45),
         SANS_FONT,
+        hoveredCode,
       );
 
       ctx.save();
@@ -1513,6 +1544,20 @@ export function TariffCurveStage({
     return (price: number) => anim.horizonY - (price - anim.anchorPrice) * anim.pxPerYuan;
   };
 
+  const findEndLabel = (clientX: number, clientY: number, rect: DOMRect): CurveEndLabelHit | undefined => {
+    const x = ((clientX - rect.left) / rect.width) * geometry.width;
+    const y = ((clientY - rect.top) / rect.height) * geometry.height;
+    return endLabelHits.current.find(label => x >= label.left && x <= label.right && y >= label.top && y <= label.bottom);
+  };
+
+  const updateHover = useCallback((next: HoverInfo | null): void => {
+    const code = next?.code ?? null;
+    const changed = hoveredCodeRef.current !== code;
+    hoveredCodeRef.current = code;
+    setHoverInfo(previous => previous?.code === next?.code && !previous?.point && !next?.point ? previous : next);
+    if (changed && prefersReducedMotion()) renderOnceRef.current?.();
+  }, []);
+
   const findNearestSeries = (
     clientX: number,
     clientY: number,
@@ -1586,14 +1631,21 @@ export function TariffCurveStage({
       return;
     }
     const startedOnKnob = isPointOnCaliperKnob(event.clientX, event.clientY);
-    if (startedOnKnob) reserveCurveGrip(event.nativeEvent);
-    const hit = startedOnKnob
+    const rect = event.currentTarget.getBoundingClientRect();
+    const label = startedOnKnob ? undefined : findEndLabel(event.clientX, event.clientY, rect);
+    const endTick = endTickHit.current;
+    const localX = (event.clientX - rect.left) * geometry.width / rect.width;
+    const localY = (event.clientY - rect.top) * geometry.height / rect.height;
+    const startedOnEndTick = !startedOnKnob && !label && !!endTick &&
+      localX >= endTick.left - 2 && localX <= endTick.right + 2 &&
+      localY >= endTick.baseline - 11 && localY <= endTick.baseline + 4;
+    if (startedOnKnob || label || startedOnEndTick) reserveCurvePress(event.nativeEvent);
+    const hit = startedOnKnob || label || startedOnEndTick
       ? null
       : findNearestSeries(event.clientX, event.clientY, isCompact ? 16 : 14);
-    const clickedCurveCode = hit ? hit.series.province.code : null;
+    const clickedCurveCode = label?.provinceCode ?? hit?.series.province.code ?? null;
     const lockedXMax = curveData.xMax;
     const isMouse = event.pointerType === 'mouse';
-    const rect = event.currentTarget.getBoundingClientRect();
     const clientScale = rect.width / geometry.width;
     const plotClientLeft = rect.left + geometry.plotLeft * clientScale;
     const plotClientWidth = geometry.plotW * clientScale;
@@ -1614,9 +1666,10 @@ export function TariffCurveStage({
       lockedXMax,
       curveCode: clickedCurveCode,
       startedOnKnob,
+      startedOnLabel: Boolean(label),
+      startedOnEndTick,
     };
-    setHoverInfo(null);
-    hoveredCodeRef.current = null;
+    updateHover(null);
     if (isMouse) {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
@@ -1629,13 +1682,23 @@ export function TariffCurveStage({
     if (isPaperPressEvent(event.nativeEvent)) return;
     const drag = dragStateRef.current;
     if (!drag.active || drag.pointerId !== event.pointerId) {
-      if (!isCompact && event.pointerType === 'mouse') {
+      if (!demo && event.pointerType === 'mouse' && event.buttons === 0) {
         const canvas = canvasRef.current;
         if (!canvas) {
           return;
         }
         const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) {
+          return;
+        }
+        const label = findEndLabel(event.clientX, event.clientY, rect);
+        if (label) {
+          isNearCaliperRef.current = false;
+          updateHover({ code: label.provinceCode, point: null });
+          return;
+        }
+        if (isCompact) {
+          updateHover(null);
           return;
         }
         const lx = ((event.clientX - rect.left) / rect.width) * geometry.width;
@@ -1647,29 +1710,37 @@ export function TariffCurveStage({
         isNearCaliperRef.current = nearKnob;
 
         if (nearKnob) {
-          hoveredCodeRef.current = null;
-          setHoverInfo(null);
+          updateHover(null);
           return;
         }
 
         const hit = findNearestSeries(event.clientX, event.clientY, 14);
         if (!hit) {
-          hoveredCodeRef.current = null;
-          setHoverInfo(null);
+          updateHover(null);
           return;
         }
 
-        hoveredCodeRef.current = hit.series.province.code;
         const snappedKwh = Math.round(hit.kwh / 5) * 5;
         const res = calcProvinceBill(hit.series.province, snappedKwh, mode, hit.series.region.id);
         const atSameUsage = calcProvinceBill(selectedResult.province, snappedKwh, mode, selectedResult.region.id);
-        setHoverInfo({
-          name: formatProvinceWithRegion(hit.series.province.province, hit.series.region),
-          kwh: snappedKwh,
-          avgPrice: res.avgPrice,
-          deltaPrice: res.avgPrice - atSameUsage.avgPrice,
-          x: Math.max(180, Math.min(rect.width - 180, event.clientX - rect.left)),
-          y: Math.max(72, event.clientY - rect.top - 14),
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        const readingBottom = (readingRef.current?.getBoundingClientRect().bottom ?? rect.top) - rect.top;
+        const titleBottom = lx < geometry.titleClearRight ? geometry.titleClearBottom : 0;
+        const clearTop = Math.max(readingBottom, titleBottom);
+        const below = y - 80 < clearTop;
+        const right = geometry.plotRight * rect.width / geometry.width;
+        updateHover({
+          code: hit.series.province.code,
+          point: {
+            name: formatProvinceWithRegion(hit.series.province.province, hit.series.region),
+            kwh: snappedKwh,
+            avgPrice: res.avgPrice,
+            deltaPrice: res.avgPrice - atSameUsage.avgPrice,
+            x: Math.max(180, Math.min(right - 180, below ? x - 106 : x)),
+            y: below ? Math.max(y + 16, clearTop + 12) : y - 14,
+            below,
+          },
         });
       }
       return;
@@ -1677,7 +1748,7 @@ export function TariffCurveStage({
 
     if (!drag.moved) {
       const intent = curvePointerIntent(event.clientX - drag.startX, event.clientY - drag.startY, drag.pointerType);
-      if (intent === 'cancelled') {
+      if (intent === 'cancelled' || (drag.startedOnLabel && intent === 'dragging')) {
         handlePointerCancel(event);
         return;
       }
@@ -1710,6 +1781,8 @@ export function TariffCurveStage({
     drag.captured = false;
     drag.curveCode = null;
     drag.startedOnKnob = false;
+    drag.startedOnLabel = false;
+    drag.startedOnEndTick = false;
     if (isDraggingRef.current) {
       setDraggingState(false);
     }
@@ -1726,6 +1799,7 @@ export function TariffCurveStage({
     const listening = new AbortController();
     const options = { passive: true, signal: listening.signal };
     const cancelDrag = (): void => {
+      updateHover(null);
       const canvas = canvasRef.current;
       if (canvas) finishPointer(dragStateRef.current.pointerId, canvas);
     };
@@ -1735,7 +1809,7 @@ export function TariffCurveStage({
       if (document.hidden) cancelDrag();
     }, options);
     return () => listening.abort();
-  }, [finishPointer]);
+  }, [finishPointer, updateHover]);
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     finishPointer(event.pointerId, event.currentTarget);
@@ -1750,7 +1824,7 @@ export function TariffCurveStage({
       handlePointerCancel(event);
       return;
     }
-    const { moved, curveCode, startedOnKnob, grabOffset } = drag;
+    const { moved, curveCode, startedOnKnob, startedOnEndTick, lockedXMax, grabOffset } = drag;
     if (moved && isDraggingRef.current) {
       onChangeKwh(clientXToKwh(event.clientX - grabOffset));
     }
@@ -1762,12 +1836,13 @@ export function TariffCurveStage({
       if (curveCode) {
         onSelectProvince(curveCode);
       } else {
-        onChangeKwh(clientXToKwh(event.clientX));
+        onChangeKwh(startedOnEndTick ? lockedXMax : clientXToKwh(event.clientX));
       }
     }
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>): void => {
+    updateHover(null);
     const step = event.shiftKey ? 25 : 5;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
       event.preventDefault();
@@ -1790,21 +1865,39 @@ export function TariffCurveStage({
   const compareName = compareResult && formatProvinceWithRegion(compareResult.province.province, compareResult.region);
   const monthDiff = compareResult ? selectedResult.monthlyBill - compareResult.monthlyBill : 0;
   const selectedEndPrice = curveData.series.find((series) => series.province.code === selectedResult.province.code)?.endAvgPrice;
+  const hover = !demo && !isDragging ? hoverInfo : null;
+  const hoverCode = hover?.code;
+  const preview = useMemo(() => {
+    const series = hoverCode ? curveData.series.find(item => item.province.code === hoverCode) : null;
+    if (!series) return null;
+    return {
+      name: formatProvinceWithRegion(series.province.province, series.region),
+      price: calcProvinceBill(series.province, monthlyKwh, mode, series.region.id).avgPrice.toFixed(3),
+    };
+  }, [curveData, hoverCode, mode, monthlyKwh]);
+  const hoverPoint = hover?.point;
+  const caption = preview ? `试算${monthlyKwh === 0 ? '首档参考价' : '折合均价'}` : priceLabel;
+  const compareSubject = preview && compareResult
+    ? `${selectedResult.province.province}较${compareResult.province.province}`
+    : '所选省';
+  const equalBillLabel = preview && compareResult
+    ? `${selectedResult.province.province}与${compareResult.province.province}同量月费相同`
+    : '同量月费相同';
 
   return (
     <div className="curve-stage-wrap" ref={containerRef}>
-      <div className="curve-current-reading" data-testid="curve-current-reading">
+      <div className="curve-current-reading" data-testid="curve-current-reading" ref={readingRef}>
         <div className="curve-current-main">
           <span className="curve-current-context">
             {getModeLabel(mode)} · {demo ? <span className="curve-demo-label">用电演示</span> : '月用电量'}
           </span>
-          <span className="curve-current-caption">{priceLabel}</span>
+          <span className="curve-current-caption">{caption}</span>
           <span className="curve-current-usage">
             <strong className="tnum">{formatKwh(monthlyKwh)}</strong> 度
-            <span className="curve-current-province">{selectedName}</span>
+            <span className="curve-current-province">{preview ? `预览 · ${preview.name}` : selectedName}</span>
           </span>
           <span className="curve-current-price">
-            <strong className="tnum">{price}</strong> 元/度
+            <strong className="tnum">{preview?.price ?? price}</strong> 元/度
           </span>
         </div>
         {compareResult && (
@@ -1812,8 +1905,8 @@ export function TariffCurveStage({
             <span>{compareName} <span className="tnum">{compareResult.avgPrice.toFixed(3)}</span> 元/度</span>
             <span>
               {Math.abs(monthDiff) < 0.005
-                ? '同量月费相同'
-                : `所选省月费${monthDiff > 0 ? '多' : '少'} ${formatYuan(Math.abs(monthDiff))} 元`}
+                ? equalBillLabel
+                : `${compareSubject}月费${monthDiff > 0 ? '多' : '少'} ${formatYuan(Math.abs(monthDiff))} 元`}
             </span>
           </div>
         )}
@@ -1822,7 +1915,7 @@ export function TariffCurveStage({
       <div className="curve-canvas-shell">
         <canvas
           ref={canvasRef}
-          className={`curve-canvas${isDragging ? ' curve-canvas-dragging' : ''}${hoverInfo ? ' curve-canvas-hovering' : ''}`}
+          className={`curve-canvas${isDragging ? ' curve-canvas-dragging' : ''}${hover ? ' curve-canvas-hovering' : ''}`}
           style={{ height: `${geometry.height}px` }}
           role="slider"
           tabIndex={0}
@@ -1844,36 +1937,35 @@ export function TariffCurveStage({
           onLostPointerCapture={handlePointerCancel}
           onKeyDown={handleKeyDown}
           onPointerLeave={() => {
-            hoveredCodeRef.current = null;
             isNearCaliperRef.current = false;
-            setHoverInfo(null);
+            updateHover(null);
           }}
         />
 
-        {hoverInfo && !isDragging && (
+        {hoverPoint && (
           <div
-            className="curve-hover-tooltip"
+            className={`curve-hover-tooltip${hoverPoint.below ? ' curve-hover-tooltip-below' : ''}`}
             data-testid="curve-hover-tooltip"
-            style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}
+            style={{ left: `${hoverPoint.x}px`, top: `${hoverPoint.y}px` }}
           >
             <strong>
-              {hoverInfo.name} · <span className="tnum">{hoverInfo.kwh} 度</span>
+              {hoverPoint.name} · <span className="tnum">{hoverPoint.kwh} 度</span>
             </strong>
             <span className="tnum">
-              {formatPrice(hoverInfo.avgPrice)} 元/度 · 同量较{selectedResult.province.province}{' '}
+              {formatPrice(hoverPoint.avgPrice)} 元/度 · 同量较{selectedResult.province.province}{' '}
               <em
                 className={
-                  hoverInfo.deltaPrice > 1e-4
+                  hoverPoint.deltaPrice > 1e-4
                     ? 'tooltip-delta-warm'
-                    : hoverInfo.deltaPrice < -1e-4
+                    : hoverPoint.deltaPrice < -1e-4
                       ? 'tooltip-delta-cool'
                       : 'tooltip-delta-flat'
                 }
               >
-                {hoverInfo.deltaPrice > 1e-4
-                  ? `+${hoverInfo.deltaPrice.toFixed(3)}`
-                  : hoverInfo.deltaPrice < -1e-4
-                    ? hoverInfo.deltaPrice.toFixed(3)
+                {hoverPoint.deltaPrice > 1e-4
+                  ? `+${hoverPoint.deltaPrice.toFixed(3)}`
+                  : hoverPoint.deltaPrice < -1e-4
+                    ? hoverPoint.deltaPrice.toFixed(3)
                     : '0.000'} 元/度
               </em>
             </span>

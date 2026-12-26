@@ -17,7 +17,7 @@ const interactive = [
   'a', 'button', 'input', 'select', 'textarea', 'label', 'summary', 'img', 'iframe', 'video',
   '[contenteditable]:not([contenteditable="false"])', '[tabindex]:not([tabindex="-1"])', '[role="button"]', '[role="slider"]',
 ].join(',');
-const curveGripPresses = new WeakSet<PointerEvent>();
+const reservedCurvePresses = new WeakSet<PointerEvent>();
 const consumedCurveEvents = new WeakSet<PointerEvent>();
 
 interface Hold {
@@ -48,8 +48,8 @@ interface PressFrame {
   dim: number;
 }
 
-export function reserveCurveGrip(event: PointerEvent): void {
-  curveGripPresses.add(event);
+export function reserveCurvePress(event: PointerEvent): void {
+  reservedCurvePresses.add(event);
 }
 
 export function isPaperPressEvent(event: PointerEvent): boolean {
@@ -101,7 +101,7 @@ export class PaperPress {
     if (!enabled) return;
     const { target, clientX, clientY, pointerId, timeStamp, altKey, ctrlKey, metaKey, shiftKey } = event;
     if (!(target instanceof Element) || altKey || ctrlKey || metaKey || shiftKey || target instanceof SVGElement ||
-      curveGripPresses.has(event) ||
+      reservedCurvePresses.has(event) ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const onCurve = target.matches(curveSurface);
     if (!onCurve && (target.closest(interactive) || hitsText(clientX, clientY))) return;

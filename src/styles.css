@@ -701,6 +701,10 @@ input {
   max-width: 340px;
 }
 
+.curve-hover-tooltip-below {
+  transform: translateX(-50%);
+}
+
 .curve-hover-tooltip strong {
   color: var(--ink);
   font-weight: 600;
