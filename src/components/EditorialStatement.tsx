@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { computeCurveXMax, type ProvinceCrossoverPoint } from '../lib/curve-data';
 import {
   clampKwh,
@@ -37,8 +37,8 @@ interface EditorialStatementProps {
   onChangeKwh: (kwh: number) => void;
   onCancelKwhTween: () => number | null;
   onChangeMode: (mode: CalculationMode) => void;
-  onOpenProvincePicker: () => void;
-  onOpenComparePicker: () => void;
+  onOpenProvincePicker: MouseEventHandler<HTMLButtonElement>;
+  onOpenComparePicker: MouseEventHandler<HTMLButtonElement>;
   onClearCompare: () => void;
   onOpenShareCard: () => void;
   onCopyShareLink: () => void;

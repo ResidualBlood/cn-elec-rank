@@ -141,6 +141,8 @@ export function App() {
   const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const pickerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const compareTriggerRef = useRef<HTMLButtonElement | null>(null);
   const currentKwhRef = useRef<number>(initialState.monthlyKwh);
   const targetKwhRef = useRef<number>(initialState.monthlyKwh);
   const tweenRafRef = useRef<number | null>(null);
@@ -489,6 +491,20 @@ export function App() {
     }));
   };
 
+  function openProvincePicker(kind: 'select' | 'compare', trigger: HTMLButtonElement): void {
+    pickerTriggerRef.current = trigger;
+    curveIntro.stop();
+    setPickerMode(kind);
+  }
+
+  useLayoutEffect(() => {
+    const trigger = pickerTriggerRef.current;
+    if (!pickerMode && trigger) {
+      pickerTriggerRef.current = null;
+      (trigger.isConnected ? trigger : compareTriggerRef.current)?.focus({ preventScroll: true });
+    }
+  }, [pickerMode]);
+
   const handleSelectPrimaryProvince = useCallback((code: string): void => {
     curveIntro.stop();
     setSelectedProvinceCode(code);
@@ -726,7 +742,7 @@ export function App() {
                     type="button"
                     className="ink-province-btn"
                     data-testid="open-province-picker-btn"
-                    onClick={() => setPickerMode('select')}
+                    onClick={(event) => openProvincePicker('select', event.currentTarget)}
                   >
                     <span className="ink-btn-muted">选你的省份</span>
                     <span className="ink-btn-name">{selectedProvince.province}</span>
@@ -738,7 +754,8 @@ export function App() {
                       <button
                         type="button"
                         className="compare-active-change"
-                        onClick={() => setPickerMode('compare')}
+                        ref={compareTriggerRef}
+                        onClick={(event) => openProvincePicker('compare', event.currentTarget)}
                       >
                         PK {compareResult.province.province}
                       </button>
@@ -757,7 +774,8 @@ export function App() {
                       type="button"
                       className="editorial-pill compare-trigger-pill"
                       data-testid="compare-picker-btn"
-                      onClick={() => setPickerMode('compare')}
+                      ref={compareTriggerRef}
+                      onClick={(event) => openProvincePicker('compare', event.currentTarget)}
                     >
                       + 对比另一省
                     </button>
@@ -884,8 +902,8 @@ export function App() {
           onChangeKwh={setKwhImmediate}
           onCancelKwhTween={settleKwhTween}
           onChangeMode={setMode}
-          onOpenProvincePicker={() => setPickerMode('select')}
-          onOpenComparePicker={() => setPickerMode('compare')}
+          onOpenProvincePicker={(event) => openProvincePicker('select', event.currentTarget)}
+          onOpenComparePicker={(event) => openProvincePicker('compare', event.currentTarget)}
           onClearCompare={() => setCompareProvinceCode(null)}
           onOpenShareCard={handleOpenBillShare}
           onCopyShareLink={handleCopyShareLink}
@@ -919,26 +937,25 @@ export function App() {
         />
       </main>
 
-      <ProvincePickerModal
-        open={pickerMode !== null}
-        provinces={provinces}
-        selectedProvinceCode={
-          pickerMode === 'compare'
-            ? effectiveCompareCode ?? ''
-            : selectedProvince.code
-        }
-        disabledCode={pickerMode === 'compare' ? selectedProvince.code : undefined}
-        kicker={pickerMode === 'compare' ? '双省 PK 对比' : '31 省居民电价目录'}
-        title={pickerMode === 'compare' ? '选择要 PK 对比的省份' : '选择你的省份'}
-        onSelect={(code) => {
-          if (pickerMode === 'compare') {
-            setCompareProvinceCode(code);
-          } else {
-            handleSelectPrimaryProvince(code);
-          }
-        }}
-        onClose={() => setPickerMode(null)}
-      />
+      {pickerMode && (
+        <ProvincePickerModal
+          ranked={ranked}
+          monthlyKwh={monthlyKwh}
+          mode={mode}
+          reference={pickerMode === 'compare' ? compareResult ?? selectedResult : selectedResult}
+          selectedProvinceCode={pickerMode === 'compare' ? effectiveCompareCode : selectedProvince.code}
+          disabledCode={pickerMode === 'compare' ? selectedProvince.code : undefined}
+          onSelect={(code) => {
+            if (pickerMode === 'compare') {
+              setCompareProvinceCode(code);
+            } else {
+              handleSelectPrimaryProvince(code);
+            }
+            setPickerMode(null);
+          }}
+          onClose={() => setPickerMode(null)}
+        />
+      )}
 
       <ProvinceDrawer
         item={drawerItem}
