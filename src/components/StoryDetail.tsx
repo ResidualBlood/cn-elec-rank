@@ -1,0 +1,93 @@
+import { useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+
+type Placement = 'text' | 'chart';
+
+export function useStoryDisclosure<Key extends string>(initialKey: Key | null, placement: Placement = 'text') {
+  const id = useId();
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const [selection, setSelection] = useState(initialKey ? { key: initialKey, placement } : null);
+
+  const close = (): void => {
+    const trigger = opener.current ?? (
+      selection ? document.getElementById(`${id}-${selection.placement}-${selection.key}`) : null
+    );
+    setSelection(null);
+    trigger?.focus({ preventScroll: true });
+    opener.current = null;
+  };
+
+  const isOpen = (key: Key, at: Placement): boolean =>
+    selection?.key === key && selection.placement === at;
+
+  const trigger = (key: Key, at: Placement = 'text') => {
+    const expanded = isOpen(key, at);
+    return {
+      id: `${id}-${at}-${key}`,
+      'aria-expanded': expanded,
+      'aria-controls': expanded ? id : undefined,
+      onClick: (event: MouseEvent<HTMLButtonElement>) => {
+        if (expanded) {
+          close();
+        } else {
+          opener.current = event.currentTarget;
+          setSelection({ key, placement: at });
+        }
+      },
+    };
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === 'Escape' && selection) {
+      event.preventDefault();
+      close();
+    }
+  };
+
+  return { id, selection, isOpen, trigger, close, onKeyDown };
+}
+
+export interface StoryFact {
+  label: string;
+  value: string;
+}
+
+interface StoryDetailProps {
+  id: string;
+  title: string;
+  explanation: string;
+  method: string;
+  facts: readonly StoryFact[];
+  onClose: () => void;
+  onViewBill: (trigger: HTMLButtonElement) => void;
+}
+
+export function StoryDetail({ id, title, explanation, method, facts, onClose, onViewBill }: StoryDetailProps) {
+  return (
+    <section id={id} className="story-detail" aria-labelledby={`${id}-title`} data-testid="story-detail">
+      <div className="story-detail-head">
+        <h3 id={`${id}-title`}>{title}</h3>
+        <button type="button" className="story-detail-close" aria-label="收起本段说明" onClick={onClose}>
+          收起
+        </button>
+      </div>
+      <p>{explanation}</p>
+      <dl className="story-detail-facts">
+        {facts.map((fact) => (
+          <div key={fact.label}>
+            <dt>{fact.label}</dt>
+            <dd className="tnum">{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="story-detail-method">{method}</p>
+      <button
+        id={`${id}-bill`}
+        type="button"
+        className="story-action story-action-bill"
+        onClick={(event) => onViewBill(event.currentTarget)}
+      >
+        用此条件看账单 <span aria-hidden="true">→</span>
+      </button>
+    </section>
+  );
+}

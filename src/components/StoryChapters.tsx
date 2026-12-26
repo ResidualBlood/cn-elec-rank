@@ -1,47 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { computeProvinceCrossovers, resolveCalloutLayout } from '../lib/curve-data';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveCalloutLayout } from '../lib/curve-data';
+import { formatKwh, formatPrice, formatYuan } from '../lib/format';
+import type { ShareImage } from '../lib/share-image';
 import {
-  formatKwh,
-  formatPrice,
-  formatYuan,
-  getRegionCompactLabel,
-} from '../lib/format';
+  buildFlowData,
+  buildReversalData,
+  buildSubregionData,
+  getFlowPoint,
+  FLOW_MAX_KWH,
+  REVERSAL_CODES,
+  REVERSAL_MAX_KWH,
+  type SubregionBarRow,
+} from '../lib/story-charts';
 import {
-  calcProvinceBill,
-  rankProvinces,
-  type CalculationMode,
-  type ProvinceTariff,
-} from '../lib/tariff-calc';
+  flowScene,
+  flowShareContent,
+  isReversalSeriesFocused,
+  reversalScene,
+  reversalShareContent,
+  subregionScene,
+  subregionShareContent,
+  type FlowStoryFocus,
+  type ReversalStoryFocus,
+} from '../lib/story-scenes';
+import { createStoryShareImage } from '../lib/story-share-card';
+import { storyScenarioState, type StoryChapterId, type StoryJumpTarget } from '../lib/story-state';
+import { calcProvinceBill, resolveRegion, type ProvinceTariff } from '../lib/tariff-calc';
+import { buildShareUrl, parseUrlState } from '../lib/url-state';
 import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
-
-export interface StoryJumpTarget {
-  provinceCode: string;
-  regionId?: string;
-  kwh: number;
-  mode: CalculationMode;
-}
+import { ShareCardModal } from './ShareCardModal';
+import { StoryDetail, useStoryDisclosure } from './StoryDetail';
+import './story-interactions.css';
 
 interface StoryChaptersProps {
   provinces: readonly ProvinceTariff[];
-  onJumpToHero: (target: StoryJumpTarget) => void;
-}
-
-interface ReversalSeriesMeta {
-  code: string;
-  name: string;
-  color: string;
-  strokeWidth: number;
-  points: Array<{ kwh: number; avgPrice: number; monthlyBill: number }>;
-}
-
-interface CrossoverMarker {
-  id: string;
-  kwh: number;
-  avgPrice: number;
-  label: string;
-  color: string;
-  labelDx: number;
-  labelDy: number;
+  onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement) => void;
 }
 
 interface FlowParticle {
@@ -53,27 +46,6 @@ interface FlowParticle {
   stream: 'warm' | 'hydro' | 'flat';
 }
 
-interface SubregionBarRow {
-  key: string;
-  provinceCode: string;
-  regionId?: string;
-  label: string;
-  group: 'GD' | 'SH' | 'NM';
-  basePrice: number;
-  bill200: number;
-  tone: 'warm' | 'ref' | 'cool';
-}
-
-const REVERSAL_MAX_KWH = 600;
-const REVERSAL_CODES = [
-  { code: 'HI', color: '#D84D30', strokeWidth: 2.3 },
-  { code: 'HA', color: '#E87A3E', strokeWidth: 2.0 },
-  { code: 'SH', color: '#1C1B18', strokeWidth: 2.5 },
-  { code: 'QH', color: '#C99628', strokeWidth: 2.1 },
-  { code: 'BJ', color: '#4B63BF', strokeWidth: 2.0 },
-] as const;
-
-const FLOW_MAX_KWH = 600;
 const SANS_FONT =
   '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 const MONO_FONT =
@@ -114,7 +86,7 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
+export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
   const act1Ref = useRef<HTMLDivElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
@@ -123,20 +95,11 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
   const act3Revealed = useScrollReveal(act3Ref);
 
   const [act1HoverKwh, setAct1HoverKwh] = useState<number | null>(null);
-  const [act1FocusGroup, setAct1FocusGroup] = useState<'top' | 'low' | null>(null);
   const [act2HoverKwh, setAct2HoverKwh] = useState<number | null>(null);
-  const [act3FocusGroup, setAct3FocusGroup] = useState<'GD' | 'SH' | 'NM' | null>(null);
+  const [shareCard, setShareCard] = useState<ShareImage | null>(null);
   const flowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const flowWrapRef = useRef<HTMLDivElement | null>(null);
   const flowRedrawRef = useRef<(() => void) | null>(null);
-  const act2HoverRef = useRef<number | null>(null);
-  act2HoverRef.current = act2HoverKwh;
-
-  useEffect(() => {
-    if (prefersReducedMotion()) {
-      flowRedrawRef.current?.();
-    }
-  }, [act2HoverKwh]);
 
   const provincesByCode = useMemo(() => {
     const map = new Map<string, ProvinceTariff>();
@@ -146,263 +109,63 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
     return map;
   }, [provinces]);
 
-  const act1Data = useMemo(() => {
-    const ranked200 = rankProvinces(provinces, 200, 'annual_avg');
-    const ranked400 = rankProvinces(provinces, 400, 'annual_avg');
-    const by200 = new Map(ranked200.map((r) => [r.province.code, r]));
-    const by400 = new Map(ranked400.map((r) => [r.province.code, r]));
+  const act1Data = useMemo(
+    () => buildReversalData(provinces, provincesByCode),
+    [provinces, provincesByCode],
+  );
 
-    const sampleKwhs: number[] = [];
-    for (let k = 0; k <= REVERSAL_MAX_KWH; k += 10) {
-      sampleKwhs.push(k);
-    }
-    for (const bp of [150, 180, 220, 240, 260, 270, 290, 310, 380, 400, 440, 480]) {
-      if (!sampleKwhs.includes(bp)) {
-        sampleKwhs.push(bp);
-      }
-    }
-    sampleKwhs.sort((a, b) => a - b);
+  const act2Data = useMemo(
+    () => buildFlowData(provinces, provincesByCode),
+    [provinces, provincesByCode],
+  );
 
-    let yMin = Number.POSITIVE_INFINITY;
-    let yMax = Number.NEGATIVE_INFINITY;
+  const act3Data = useMemo(
+    () => buildSubregionData(provincesByCode),
+    [provincesByCode],
+  );
 
-    const series: ReversalSeriesMeta[] = REVERSAL_CODES.map((cfg) => {
-      const prov = provincesByCode.get(cfg.code)!;
-      const points = sampleKwhs.map((kwh) => {
-        const res = calcProvinceBill(prov, kwh, 'annual_avg');
-        if (res.avgPrice < yMin) {
-          yMin = res.avgPrice;
+  const [landing] = useState(() => ({
+    hash: window.location.hash,
+    state: parseUrlState(window.location.search, provinces),
+  }));
+  const initialReversal = landing.hash === '#story-reversal'
+    && landing.state.mode === 'annual_avg' && landing.state.monthlyKwh === 400
+    && (landing.state.provinceCode === 'SH' || landing.state.provinceCode === 'QH')
+    ? landing.state.provinceCode : null;
+  const initialFlow = landing.hash === '#story-reverse-tier'
+    && landing.state.mode === 'summer_jul' && landing.state.monthlyKwh === 400
+    && (landing.state.provinceCode === 'XZ' || landing.state.provinceCode === 'XJ')
+    ? landing.state.provinceCode : null;
+  const initialBar = landing.hash === '#story-subregions'
+    && landing.state.mode === 'annual_avg' && landing.state.monthlyKwh === 200
+    ? act3Data.rows.find((row) => {
+        if (row.provinceCode !== landing.state.provinceCode) {
+          return false;
         }
-        if (res.avgPrice > yMax) {
-          yMax = res.avgPrice;
-        }
-        return {
-          kwh,
-          avgPrice: res.avgPrice,
-          monthlyBill: res.monthlyBill,
-        };
-      });
-      return {
-        code: cfg.code,
-        name: prov.province,
-        color: cfg.color,
-        strokeWidth: cfg.strokeWidth,
-        points,
-      };
-    });
+        const region = resolveRegion(provincesByCode.get(row.provinceCode)!, landing.state.selectedRegions[row.provinceCode]);
+        return row.key === `${row.provinceCode}-${region.id}`;
+      })
+    : undefined;
 
-    const hiCrossSh = computeProvinceCrossovers(
-      provincesByCode.get('HI')!,
-      undefined,
-      provincesByCode.get('SH')!,
-      undefined,
-      'annual_avg',
-      REVERSAL_MAX_KWH,
-    ).find((c) => c.overtakerCode === 'HI');
-    const haCrossSh = computeProvinceCrossovers(
-      provincesByCode.get('HA')!,
-      undefined,
-      provincesByCode.get('SH')!,
-      undefined,
-      'annual_avg',
-      REVERSAL_MAX_KWH,
-    ).find((c) => c.overtakerCode === 'HA');
-    const qhCrossBj = computeProvinceCrossovers(
-      provincesByCode.get('QH')!,
-      undefined,
-      provincesByCode.get('BJ')!,
-      undefined,
-      'annual_avg',
-      REVERSAL_MAX_KWH,
-    ).find((c) => c.overtakerCode === 'QH');
+  const reversal = useStoryDisclosure<ReversalStoryFocus>(initialReversal);
+  const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow);
+  const bars = useStoryDisclosure(initialBar?.key ?? null, 'chart');
+  const act1Focus = reversal.selection?.key ?? null;
+  const act2Focus = flow.selection?.key ?? null;
+  const act3Focus = bars.selection?.key ?? null;
+  const act1ReadKwh = act1Focus ? 400 : act1HoverKwh;
+  const act2ReadKwh = act2Focus ? act2Data.at400.kwh : (act2HoverKwh ?? act2Data.at400.kwh);
+  const flowFocusRef = useRef({ kwh: act2ReadKwh, code: act2Focus });
+  flowFocusRef.current = { kwh: act2ReadKwh, code: act2Focus };
 
-    const crossovers: CrossoverMarker[] = [];
-    if (hiCrossSh) {
-      crossovers.push({
-        id: 'hi-sh',
-        kwh: hiCrossSh.kwh,
-        avgPrice: hiCrossSh.avgPrice,
-        label: `海南反超上海 · ${hiCrossSh.kwh}°`,
-        color: '#C84B31',
-        labelDx: -10,
-        labelDy: -16,
-      });
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      flowRedrawRef.current?.();
     }
-    if (haCrossSh) {
-      crossovers.push({
-        id: 'ha-sh',
-        kwh: haCrossSh.kwh,
-        avgPrice: haCrossSh.avgPrice,
-        label: `河南反超 · ${haCrossSh.kwh}°`,
-        color: '#D46B2E',
-        labelDx: 10,
-        labelDy: 16,
-      });
-    }
-    if (qhCrossBj) {
-      crossovers.push({
-        id: 'qh-bj',
-        kwh: qhCrossBj.kwh,
-        avgPrice: qhCrossBj.avgPrice,
-        label: `青海反超北京 · ${qhCrossBj.kwh}°`,
-        color: '#B5821A',
-        labelDx: -6,
-        labelDy: 20,
-      });
-    }
+  }, [act2Focus, act2ReadKwh]);
 
-    const qhProv = provincesByCode.get('QH')!;
-    const qhSeason = qhProv.regions[0].seasons[0];
-    const qhTier1 = qhSeason.tiers[0];
-    const qhTier2 = qhSeason.tiers[1];
-    const qhTier3 = qhSeason.tiers[2];
-    const qhUpTo1 = qhTier1.upTo ?? 150;
-    const qhUpTo2 = qhTier2.upTo ?? 230;
-    const qhAdd2 = Number((qhTier2.price - qhTier1.price).toFixed(4));
-    const qhAdd3 = Number((qhTier3.price - qhTier1.price).toFixed(4));
-
-    return {
-      sh200: by200.get('SH')!,
-      qh200: by200.get('QH')!,
-      hi400: by400.get('HI')!,
-      ha400: by400.get('HA')!,
-      sh400: by400.get('SH')!,
-      qh400: by400.get('QH')!,
-      bj400: by400.get('BJ')!,
-      qhTier1Price: qhTier1.price,
-      qhUpTo1,
-      qhUpTo2,
-      qhAdd2,
-      qhAdd3,
-      series,
-      crossovers,
-      yMin: Math.floor((yMin - 0.03) * 20) / 20,
-      yMax: Math.ceil((yMax + 0.03) * 20) / 20,
-    };
-  }, [provinces, provincesByCode]);
-
-  const act2Data = useMemo(() => {
-    const xz = provincesByCode.get('XZ')!;
-    const xj = provincesByCode.get('XJ')!;
-    const xjBasePrice = xj.regions[0].seasons[0].tiers[0].price;
-    const xzSummer = xz.regions[0].seasons.find((s) => s.months.includes(7)) ?? xz.regions[0].seasons[0];
-    const xzTier1 = xzSummer.tiers[0].price;
-    const xzTier3 = xzSummer.tiers[xzSummer.tiers.length - 1].price;
-    const xzJul400 = calcProvinceBill(xz, 400, 'summer_jul');
-    const xjJul400 = calcProvinceBill(xj, 400, 'summer_jul');
-
-    const sampleKwhs: number[] = [];
-    for (let k = 0; k <= FLOW_MAX_KWH; k += 10) {
-      sampleKwhs.push(k);
-    }
-
-    const points = sampleKwhs.map((kwh) => {
-      let maxPrice = Number.NEGATIVE_INFINITY;
-      let maxProvName = '';
-      let maxBill = 0;
-      let sumPrice = 0;
-      for (const p of provinces) {
-        const r = calcProvinceBill(p, kwh, 'summer_jul');
-        sumPrice += r.avgPrice;
-        if (r.avgPrice > maxPrice) {
-          maxPrice = r.avgPrice;
-          maxProvName = p.province;
-          maxBill = r.monthlyBill;
-        }
-      }
-      const xzRes = calcProvinceBill(xz, kwh, 'summer_jul');
-      const xjRes = calcProvinceBill(xj, kwh, 'summer_jul');
-      return {
-        kwh,
-        maxPrice,
-        maxProvName,
-        maxBill,
-        meanPrice: sumPrice / provinces.length,
-        xzPrice: xzRes.avgPrice,
-        xzBill: xzRes.monthlyBill,
-        xjPrice: xjRes.avgPrice,
-        xjBill: xjRes.monthlyBill,
-      };
-    });
-
-    return {
-      xjBasePrice,
-      xzTier1,
-      xzTier3,
-      xzJul400,
-      xjJul400,
-      points,
-    };
-  }, [provinces, provincesByCode]);
-
-  const act3Data = useMemo(() => {
-    const gd = provincesByCode.get('GD')!;
-    const sh = provincesByCode.get('SH')!;
-    const nm = provincesByCode.get('NM')!;
-
-    const gd1 = gd.regions.find((r) => r.id === 'gd-1')!;
-    const gd8 = gd.regions.find((r) => r.id === 'gd-8')!;
-    const gd9 = gd.regions.find((r) => r.id === 'gd-9')!;
-    const shRes = calcProvinceBill(sh, 200, 'annual_avg');
-    const nm1 = nm.regions.find((r) => r.id === 'nm-1')!;
-    const nm4 = nm.regions.find((r) => r.id === 'nm-4')!;
-
-    const pickSpecs: Array<{
-      code: 'GD' | 'SH' | 'NM';
-      regionId?: string;
-    }> = [
-      { code: 'GD', regionId: 'gd-9' },
-      { code: 'GD', regionId: 'gd-8' },
-      { code: 'GD', regionId: 'gd-7' },
-      { code: 'GD', regionId: 'gd-6' },
-      { code: 'SH' },
-      { code: 'GD', regionId: 'gd-1' },
-      { code: 'NM', regionId: 'nm-4' },
-      { code: 'NM', regionId: 'nm-2' },
-      { code: 'NM', regionId: 'nm-1' },
-    ];
-
-    const rows: SubregionBarRow[] = pickSpecs.map((spec) => {
-      const prov = provincesByCode.get(spec.code)!;
-      const res = calcProvinceBill(prov, 200, 'annual_avg', spec.regionId);
-      const basePrice = res.region.seasons[0].tiers[0].price;
-      const label =
-        spec.code === 'SH'
-          ? '上海 · 全市基准线'
-          : `${prov.province} · ${getRegionCompactLabel(res.region)}`;
-      const tone: SubregionBarRow['tone'] =
-        spec.code === 'SH'
-          ? 'ref'
-          : res.monthlyBill > shRes.monthlyBill + 1e-6
-            ? 'warm'
-            : 'cool';
-      return {
-        key: `${spec.code}-${res.region.id}`,
-        provinceCode: spec.code,
-        regionId: spec.regionId,
-        label,
-        group: spec.code,
-        basePrice,
-        bill200: res.monthlyBill,
-        tone,
-      };
-    });
-
-    const maxBill = Math.max(...rows.map((r) => r.bill200), 1);
-
-    return {
-      gd1Price: gd1.seasons[0].tiers[0].price,
-      gd8Price: gd8.seasons[0].tiers[0].price,
-      gd9Price: gd9.seasons[0].tiers[0].price,
-      gd9Bill200: calcProvinceBill(gd, 200, 'annual_avg', 'gd-9').monthlyBill,
-      shPrice: sh.regions[0].seasons[0].tiers[0].price,
-      shBill200: shRes.monthlyBill,
-      nm1Price: nm1.seasons[0].tiers[0].price,
-      nm4Price: nm4.seasons[0].tiers[0].price,
-      rows,
-      maxBill,
-    };
-  }, [provincesByCode]);
+  const storyShareUrl = (chapter: StoryChapterId, target: StoryJumpTarget): string =>
+    `${buildShareUrl(storyScenarioState(target), provinces)}#${chapter}`;
 
   useEffect(() => {
     const canvas = flowCanvasRef.current;
@@ -417,7 +180,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
 
     const particles = createFlowParticles();
     let width = Math.max(320, Math.round(wrap.getBoundingClientRect().width));
-    let height = width < 680 ? 270 : 356;
+    let height = canvas.clientHeight;
     let dpr = Math.min(2, window.devicePixelRatio || 1);
     let rafId: number | null = null;
     let lastTime = performance.now();
@@ -428,8 +191,8 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
     let revealProgress = reduced ? 1 : 0;
 
     const pts = act2Data.points;
-    const minP = 0.32;
-    const maxP = Math.max(0.84, ...pts.map((p) => p.maxPrice)) + 0.03;
+    const minP = act2Data.minPrice;
+    const maxP = act2Data.maxPrice;
 
     const sampleFlow = (t: number) => {
       const clamped = Math.max(0, Math.min(1, t));
@@ -450,12 +213,10 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
     const resize = (): void => {
       const rect = wrap.getBoundingClientRect();
       width = Math.max(320, Math.round(rect.width));
-      height = width < 680 ? 270 : 356;
+      height = canvas.clientHeight;
       dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
       if (reduced) {
         drawFrame(performance.now(), 0);
       }
@@ -661,37 +422,35 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         ctx.fillText(`新疆一口价 ¥${last.xjPrice.toFixed(2)}`, padL + plotW - 140, yOf(last.xjPrice) - 6);
       }
 
-      const hoverKwh = act2HoverRef.current;
-      if (hoverKwh !== null) {
-        const hx = xOf(hoverKwh);
-        const hs = sampleFlow(hoverKwh / FLOW_MAX_KWH);
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = 'rgba(24, 23, 20, 0.56)';
-        ctx.lineWidth = 1.1;
-        ctx.moveTo(hx, padT);
-        ctx.lineTo(hx, padT + plotH);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      const { kwh: focusKwh, code: focusCode } = flowFocusRef.current;
+      const hx = xOf(focusKwh);
+      const hs = sampleFlow(focusKwh / FLOW_MAX_KWH);
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(24, 23, 20, 0.56)';
+      ctx.lineWidth = 1.1;
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-        const dots = [
-          { y: yOf(hs.maxPrice), color: '#D84D30' },
-          { y: yOf(hs.meanPrice), color: '#7A7469' },
-          { y: yOf(hs.xjPrice), color: '#4B63BF' },
-          { y: yOf(hs.xzPrice), color: '#158075' },
-        ];
-        for (const d of dots) {
-          ctx.beginPath();
-          ctx.arc(hx, d.y, 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = '#FDFBF7';
-          ctx.fill();
-          ctx.strokeStyle = d.color;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-        ctx.restore();
+      const dots = [
+        { y: yOf(hs.maxPrice), color: '#D84D30', focused: false },
+        { y: yOf(hs.meanPrice), color: '#7A7469', focused: false },
+        { y: yOf(hs.xjPrice), color: '#4B63BF', focused: focusCode === 'XJ' },
+        { y: yOf(hs.xzPrice), color: '#158075', focused: focusCode === 'XZ' },
+      ];
+      for (const d of dots) {
+        ctx.beginPath();
+        ctx.arc(hx, d.y, d.focused ? 8 : 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#FDFBF7';
+        ctx.fill();
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = d.focused ? 3 : 2;
+        ctx.stroke();
       }
+      ctx.restore();
 
       frameCount += 1;
       canvas.dataset.frameCount = String(frameCount);
@@ -827,17 +586,17 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         tone: 'neutral' as const,
       };
     });
-    const laidOut = resolveCalloutLayout(raw, act1Pad.top + 6, act1Pad.top + act1PlotH - 4, 15);
+    const laidOut = resolveCalloutLayout(raw, act1Pad.top + 12, act1Pad.top + act1PlotH - 8, 27);
     return new Map(laidOut.map((item) => [item.provinceCode, item.y]));
   }, [act1Data]);
 
   const act1HoverSnapshot = useMemo(() => {
-    if (act1HoverKwh === null) {
+    if (act1ReadKwh === null) {
       return null;
     }
     return REVERSAL_CODES.map((cfg) => {
       const prov = provincesByCode.get(cfg.code)!;
-      const res = calcProvinceBill(prov, act1HoverKwh, 'annual_avg');
+      const res = calcProvinceBill(prov, act1ReadKwh, 'annual_avg');
       return {
         code: cfg.code,
         name: prov.province,
@@ -846,40 +605,28 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         monthlyBill: res.monthlyBill,
       };
     }).sort((a, b) => b.avgPrice - a.avgPrice);
-  }, [act1HoverKwh, provincesByCode]);
+  }, [act1ReadKwh, provincesByCode]);
 
-  const act2HoverSnapshot = useMemo(() => {
-    const kwh = act2HoverKwh ?? 400;
-    const xz = provincesByCode.get('XZ')!;
-    const xj = provincesByCode.get('XJ')!;
-    let maxPrice = Number.NEGATIVE_INFINITY;
-    let maxBill = 0;
-    let maxName = '';
-    let sumPrice = 0;
-    for (const p of provinces) {
-      const r = calcProvinceBill(p, kwh, 'summer_jul');
-      sumPrice += r.avgPrice;
-      if (r.avgPrice > maxPrice) {
-        maxPrice = r.avgPrice;
-        maxBill = r.monthlyBill;
-        maxName = p.province;
-      }
-    }
-    const xzRes = calcProvinceBill(xz, kwh, 'summer_jul');
-    const xjRes = calcProvinceBill(xj, kwh, 'summer_jul');
-    return {
-      kwh,
-      isLiveHover: act2HoverKwh !== null,
-      maxName,
-      maxPrice,
-      maxBill,
-      meanPrice: sumPrice / provinces.length,
-      xzPrice: xzRes.avgPrice,
-      xzBill: xzRes.monthlyBill,
-      xjPrice: xjRes.avgPrice,
-      xjBill: xjRes.monthlyBill,
-    };
-  }, [act2HoverKwh, provinces, provincesByCode]);
+  const act2HoverSnapshot = useMemo(
+    () => act2ReadKwh === act2Data.at400.kwh ? act2Data.at400 : getFlowPoint(provinces, provincesByCode, act2ReadKwh),
+    [act2Data, act2ReadKwh, provinces, provincesByCode],
+  );
+
+  const reversalDetails = (focus: ReversalStoryFocus) => {
+    const scene = reversalScene(act1Data, focus);
+    return <StoryDetail {...scene} id={reversal.id} onClose={reversal.close} onViewBill={(trigger) => onViewBill(scene.target, trigger)} />;
+  };
+
+  const subregionDetails = (row: SubregionBarRow) => {
+    const scene = subregionScene(act3Data, row);
+    return <StoryDetail {...scene} id={bars.id} onClose={bars.close} onViewBill={(trigger) => onViewBill(scene.target, trigger)} />;
+  };
+
+  const flowDetails = act2Focus ? flowScene(act2Data, act2Focus) : null;
+  const focusedBar = act3Data.rows.find((row) => row.key === act3Focus);
+  const guangdongBar = act3Data.rows.find((row) => row.regionId === 'gd-9')!;
+  const shanghaiBar = act3Data.rows.find((row) => row.provinceCode === 'SH')!;
+  const innerMongoliaBar = act3Data.rows.find((row) => row.regionId === 'nm-4')!;
 
   return (
     <div className="story-chapters-band" aria-label="电价机制深度观察三幕长文">
@@ -887,6 +634,8 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         id="story-reversal"
         className="story-act-section"
         aria-label="幕一：400度大反转"
+        tabIndex={-1}
+        onKeyDown={reversal.onKeyDown}
       >
         <div
           ref={act1Ref}
@@ -912,23 +661,14 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                   type="button"
                   className="story-inline-trigger"
                   data-testid="story-jump-sh-400"
-                  onMouseEnter={() => setAct1FocusGroup('top')}
-                  onMouseLeave={() => setAct1FocusGroup(null)}
-                  onFocus={() => setAct1FocusGroup('top')}
-                  onBlur={() => setAct1FocusGroup(null)}
-                  onClick={() =>
-                    onJumpToHero({
-                      provinceCode: 'SH',
-                      kwh: 400,
-                      mode: 'annual_avg',
-                    })
-                  }
+                  {...reversal.trigger('SH')}
                 >
                   上海退至第 {act1Data.sh400.rank}（¥{formatYuan(act1Data.sh400.monthlyBill)}）
                 </button>
                 ，海南（<span className="editorial-num tnum">¥{formatYuan(act1Data.hi400.monthlyBill)}</span>）与河南（
                 <span className="editorial-num tnum">¥{formatYuan(act1Data.ha400.monthlyBill)}</span>）包揽前二。
               </p>
+              {act1Focus === 'SH' && reversalDetails('SH')}
               <p>
                 低价阵营同样洗牌：青海第一档仅{' '}
                 <span className="editorial-num tnum">{act1Data.qhUpTo1}</span> 度（
@@ -941,22 +681,13 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                   type="button"
                   className="story-inline-trigger"
                   data-testid="story-jump-qh-400"
-                  onMouseEnter={() => setAct1FocusGroup('low')}
-                  onMouseLeave={() => setAct1FocusGroup(null)}
-                  onFocus={() => setAct1FocusGroup('low')}
-                  onBlur={() => setAct1FocusGroup(null)}
-                  onClick={() =>
-                    onJumpToHero({
-                      provinceCode: 'QH',
-                      kwh: 400,
-                      mode: 'annual_avg',
-                    })
-                  }
+                  {...reversal.trigger('QH')}
                 >
                   青海反而比北京贵（¥{formatYuan(act1Data.qh400.monthlyBill)} vs ¥{formatYuan(act1Data.bj400.monthlyBill)}）
                 </button>
                 。
               </p>
+              {act1Focus === 'QH' && reversalDetails('QH')}
             </div>
           </div>
 
@@ -964,6 +695,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
             <div
               className={`story-chart-wrap story-chart-sweep${act1Revealed ? ' story-chart-sweep-revealed' : ''}`}
               data-testid="story-act1-chart"
+              data-story-focus={act1Focus ?? undefined}
             >
               <svg
                 viewBox={`0 0 ${act1SvgW} ${act1SvgH}`}
@@ -972,7 +704,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                 aria-label="海南、河南、上海、青海、北京 0 至 600 度折合均价反转折线图"
                 onMouseMove={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
-                  if (rect.width <= 0) {
+                  if (rect.width <= 0 || act1Focus) {
                     return;
                   }
                   const lx = ((event.clientX - rect.left) / rect.width) * act1SvgW;
@@ -1017,7 +749,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                   const px = act1X(tick);
                   const isFocus = tick === 200 || tick === 400;
                   return (
-                    <g key={tick}>
+                    <g key={tick} className={tick % 200 !== 0 ? 'story-axis-minor' : undefined}>
                       <line
                         x1={px}
                         y1={act1Pad.top}
@@ -1061,13 +793,11 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                       )
                       .join(' ');
                     const lastPt = s.points[s.points.length - 1];
-                    const isEmphasized =
-                      act1FocusGroup === 'top'
-                        ? s.code === 'SH' || s.code === 'HI' || s.code === 'HA'
-                        : act1FocusGroup === 'low'
-                          ? s.code === 'QH' || s.code === 'BJ'
-                          : false;
-                    const isDimmed = act1FocusGroup !== null && !isEmphasized;
+                    const endX = act1X(lastPt.kwh);
+                    const endY = act1Y(lastPt.avgPrice);
+                    const labelY = act1EndLabels.get(s.code) ?? endY;
+                    const isEmphasized = act1Focus !== null && isReversalSeriesFocused(s.code, act1Focus);
+                    const isDimmed = act1Focus !== null && !isEmphasized;
                     return (
                       <g
                         key={s.code}
@@ -1086,12 +816,21 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
+                        <path
+                          d={`M ${endX} ${endY} L ${endX + 9} ${labelY} H ${endX + 12}`}
+                          fill="none"
+                          stroke={s.color}
+                          strokeWidth="1.25"
+                          strokeLinecap="round"
+                          className="story-series-leader"
+                        />
                         <text
-                          x={act1X(lastPt.kwh) + 6}
-                          y={(act1EndLabels.get(s.code) ?? act1Y(lastPt.avgPrice)) + 4}
+                          x={endX + 17}
+                          y={labelY}
                           fill={s.color}
                           fontSize="11.5"
                           fontWeight={isEmphasized ? '700' : '600'}
+                          dominantBaseline="middle"
                           className="curve-callout-text"
                         >
                           {s.name}
@@ -1127,7 +866,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                           fill={m.color}
                           fontSize="10.5"
                           fontWeight="600"
-                          className="curve-callout-text"
+                          className="curve-callout-text story-crossover-caption"
                         >
                           {m.label}
                         </text>
@@ -1136,12 +875,12 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                   })}
                 </g>
 
-                {act1HoverKwh !== null && (
+                {act1ReadKwh !== null && (
                   <g pointerEvents="none">
                     <line
-                      x1={act1X(act1HoverKwh)}
+                      x1={act1X(act1ReadKwh)}
                       y1={act1Pad.top}
-                      x2={act1X(act1HoverKwh)}
+                      x2={act1X(act1ReadKwh)}
                       y2={act1Pad.top + act1PlotH}
                       stroke="#1C1B18"
                       strokeOpacity="0.52"
@@ -1151,7 +890,7 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                     {act1HoverSnapshot?.map((item) => (
                       <circle
                         key={item.code}
-                        cx={act1X(act1HoverKwh)}
+                        cx={act1X(act1ReadKwh)}
                         cy={act1Y(item.avgPrice)}
                         r="4"
                         fill="#FDFBF7"
@@ -1163,22 +902,44 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                 )}
               </svg>
 
-              {act1HoverKwh !== null && act1HoverSnapshot && (
+              {act1ReadKwh !== null && act1HoverSnapshot && (
                 <div
                   className="story-hover-readout"
                   data-testid="story-act1-tooltip"
                 >
-                  <span className="story-hover-kwh tnum">{act1HoverKwh} 度/月</span>
+                  <span className="story-hover-kwh tnum">{act1ReadKwh} 度/月</span>
                   <div className="story-hover-list">
                     {act1HoverSnapshot.map((item) => (
                       <span key={item.code} className="story-hover-chip tnum">
                         <i style={{ backgroundColor: item.color }} />
-                        {item.name} {formatPrice(item.avgPrice)}元 (¥{formatYuan(item.monthlyBill)})
+                        {item.name} {formatPrice(item.avgPrice)} 元/度 · ¥{formatYuan(item.monthlyBill)}
                       </span>
                     ))}
                   </div>
                 </div>
               )}
+            </div>
+            <ul className="story-crossover-key" aria-label="反转交点">
+              {act1Data.crossovers.map((point) => (
+                <li key={point.id}>
+                  <i style={{ backgroundColor: point.color }} aria-hidden="true" />
+                  {point.label.replace('°', ' 度')}
+                </li>
+              ))}
+            </ul>
+            <div className="story-chart-footer">
+              <span>折合均价（元/度） · 月用电量（度）</span>
+              <button
+                type="button"
+                className="story-action"
+                onClick={() => {
+                  const focus = act1Focus ?? 'SH';
+                  const url = storyShareUrl('story-reversal', reversalScene(act1Data, focus).target);
+                  setShareCard(createStoryShareImage(reversalShareContent(act1Data, focus, url)));
+                }}
+              >
+                分享这张图
+              </button>
             </div>
           </div>
         </div>
@@ -1188,6 +949,8 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         id="story-reverse-tier"
         className="story-act-section story-act-flow"
         aria-label="幕二：全国唯一的倒阶梯与新疆一口价"
+        tabIndex={-1}
+        onKeyDown={flow.onKeyDown}
       >
         <div
           ref={act2Ref}
@@ -1200,63 +963,61 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
             </h2>
             <p className="story-flow-summary">
               新疆全疆实行无阶梯一口价{' '}
-              <span className="editorial-num tnum">{formatPrice(act2Data.xjBasePrice)}</span> 元/度；
+              <button type="button" className="story-inline-trigger" {...flow.trigger('XJ')} data-testid="story-view-xj">
+                {formatPrice(act2Data.xjBasePrice)} 元/度
+              </button>；
               西藏 5–10 月丰水期水电充沛，首档{' '}
               <span className="editorial-num tnum">{formatPrice(act2Data.xzTier1)}</span> 元/度，超过 100 / 200 度单价逐档下探至{' '}
               <span className="editorial-num-jade tnum">{formatPrice(act2Data.xzTier3)}</span> 元/度，7 月 400 度月电费仅{' '}
-              <span className="editorial-num-jade tnum">¥{formatYuan(act2Data.xzJul400.monthlyBill)}</span>。
+              <button type="button" className="story-inline-trigger" {...flow.trigger('XZ')} data-testid="story-jump-xz-summer">
+                ¥{formatYuan(act2Data.at400.xzBill)}
+              </button>。
             </p>
+            {flowDetails && (
+              <StoryDetail
+                {...flowDetails}
+                id={flow.id}
+                onClose={flow.close}
+                onViewBill={(trigger) => onViewBill(flowDetails.target, trigger)}
+              />
+            )}
           </div>
-
-          <button
-            type="button"
-            className="story-flow-cta"
-            data-testid="story-jump-xz-summer"
-            onClick={() =>
-              onJumpToHero({
-                provinceCode: 'XZ',
-                kwh: 400,
-                mode: 'summer_jul',
-              })
-            }
-          >
-            切看 7 月夏季 · 西藏 400° →
-          </button>
         </div>
 
         <div
           ref={flowWrapRef}
           className="story-flow-canvas-wrap"
-          onPointerMove={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            if (rect.width <= 0) {
-              return;
-            }
-            const compact = rect.width < 680;
-            const padL = compact ? 42 : Math.max(56, Math.min(140, rect.width * 0.065));
-            const padR = compact ? 20 : Math.max(56, Math.min(140, rect.width * 0.065));
-            const plotW = Math.max(120, rect.width - padL - padR);
-            const lx = event.clientX - rect.left;
-            const ratio = Math.max(0, Math.min(1, (lx - padL) / plotW));
-            setAct2HoverKwh(Math.round((ratio * FLOW_MAX_KWH) / 5) * 5);
-          }}
-          onPointerLeave={() => setAct2HoverKwh(null)}
         >
           <canvas
             ref={flowCanvasRef}
             className="story-flow-canvas"
             data-testid="story-flow-canvas"
+            data-story-focus={act2Focus ?? undefined}
             aria-label="全国最高与均价阶梯上升波浪对比西藏7月丰水期倒阶梯下降点彩流"
+            onPointerMove={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || event.pointerType === 'touch' || act2Focus) {
+                return;
+              }
+              const compact = rect.width < 680;
+              const padL = compact ? 42 : Math.max(56, Math.min(140, rect.width * 0.065));
+              const padR = compact ? 20 : Math.max(56, Math.min(140, rect.width * 0.065));
+              const plotW = Math.max(120, rect.width - padL - padR);
+              const lx = event.clientX - rect.left;
+              const ratio = Math.max(0, Math.min(1, (lx - padL) / plotW));
+              setAct2HoverKwh(Math.round((ratio * FLOW_MAX_KWH) / 5) * 5);
+            }}
+            onPointerLeave={() => setAct2HoverKwh(null)}
           />
 
           <div className="editorial-container">
             <div className="story-flow-hud tnum" data-testid="story-flow-hud">
               <span className="story-flow-hud-kwh">
-                {act2HoverSnapshot.isLiveHover ? '悬停刻度' : '默认聚焦'} ·{' '}
+                {act2Focus ? (act2Focus === 'XZ' ? '查看西藏' : '查看新疆') : act2HoverKwh !== null ? '悬停刻度' : '默认聚焦'} ·{' '}
                 <strong>{formatKwh(act2HoverSnapshot.kwh)} 度/月</strong>
               </span>
               <span className="story-flow-hud-item story-hud-warm">
-                全国最高 ({act2HoverSnapshot.maxName}) {formatPrice(act2HoverSnapshot.maxPrice)}元/度 · ¥
+                全国最高 ({act2HoverSnapshot.maxProvName}) {formatPrice(act2HoverSnapshot.maxPrice)} 元/度 · ¥
                 {formatYuan(act2HoverSnapshot.maxBill)}
               </span>
               <span className="story-flow-hud-item story-hud-muted">
@@ -1271,6 +1032,20 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
                 {formatYuan(act2HoverSnapshot.xjBill)}
               </span>
             </div>
+            <div className="story-chart-footer">
+              <span>折合均价（元/度） · 月用电量（度）</span>
+              <button
+                type="button"
+                className="story-action"
+                onClick={() => {
+                  const focus = act2Focus ?? 'XZ';
+                  const url = storyShareUrl('story-reverse-tier', flowScene(act2Data, focus).target);
+                  setShareCard(createStoryShareImage(flowShareContent(act2Data, focus, url)));
+                }}
+              >
+                分享这张图
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -1279,6 +1054,8 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
         id="story-subregions"
         className="story-act-section"
         aria-label="幕三：省内多价区落差"
+        tabIndex={-1}
+        onKeyDown={bars.onKeyDown}
       >
         <div
           ref={act3Ref}
@@ -1291,43 +1068,30 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
             </h2>
             <div className="story-prose">
               <p>
-                <span
-                  className="story-hover-cue"
-                  onMouseEnter={() => setAct3FocusGroup('GD')}
-                  onMouseLeave={() => setAct3FocusGroup(null)}
-                >
-                  广东全省细分为 9 个电价片区
-                </span>
-                ：广州/东莞/韶关首档{' '}
+                广东全省细分为 9 个电价片区。广州/东莞/韶关首档{' '}
                 <span className="editorial-num tnum">{formatPrice(act3Data.gd1Price)}</span> 元/度，深圳{' '}
                 <span className="editorial-num tnum">{formatPrice(act3Data.gd8Price)}</span> 元/度，潮汕/揭阳/肇庆/云浮等片区则达{' '}
                 <span className="editorial-num-vermilion tnum">{formatPrice(act3Data.gd9Price)}</span> 元/度。
               </p>
               <p>
                 在 200 度用电量下，潮汕片区月费{' '}
-                <span className="editorial-num-vermilion tnum">¥{formatYuan(act3Data.gd9Bill200)}</span>，
-                已经高出
-                <span
-                  className="story-hover-cue"
-                  onMouseEnter={() => setAct3FocusGroup('SH')}
-                  onMouseLeave={() => setAct3FocusGroup(null)}
-                >
+                <button type="button" className="story-inline-trigger tnum" {...bars.trigger(guangdongBar.key)} data-testid="story-view-tide">
+                  ¥{formatYuan(act3Data.gd9Bill200)}
+                </button>，已经高出
+                <button type="button" className="story-inline-trigger" {...bars.trigger(shanghaiBar.key)}>
                   上海全市统一首档
-                </span>
+                </button>
                 （<span className="editorial-num tnum">{formatPrice(act3Data.shPrice)}</span> 元/度，
                 <span className="editorial-num tnum">¥{formatYuan(act3Data.shBill200)}</span>）。
               </p>
               <p>
-                <span
-                  className="story-hover-cue"
-                  onMouseEnter={() => setAct3FocusGroup('NM')}
-                  onMouseLeave={() => setAct3FocusGroup(null)}
-                >
+                <button type="button" className="story-inline-trigger" {...bars.trigger(innerMongoliaBar.key)}>
                   内蒙古同样分为蒙西与蒙东 4 电网
-                </span>
+                </button>
                 （<span className="editorial-num tnum">{formatPrice(act3Data.nm1Price)}</span> →{' '}
-                <span className="editorial-num tnum">{formatPrice(act3Data.nm4Price)}</span> 元/度）。点击右侧任意一条，即可直接切到对应子价区回主图对比。
+                <span className="editorial-num tnum">{formatPrice(act3Data.nm4Price)}</span> 元/度）。点图中的价区，可查看它和上海的月费差。
               </p>
+              {focusedBar && bars.selection?.placement === 'text' && subregionDetails(focusedBar)}
             </div>
           </div>
 
@@ -1338,46 +1102,56 @@ export function StoryChapters({ provinces, onJumpToHero }: StoryChaptersProps) {
             >
               {act3Data.rows.map((row, idx) => {
                 const widthPct = Math.max(18, (row.bill200 / act3Data.maxBill) * 100);
-                const isGroupHighlighted = act3FocusGroup === row.group;
-                const isGroupDimmed = act3FocusGroup !== null && act3FocusGroup !== row.group;
+                const isHighlighted = act3Focus === row.key;
                 return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    data-testid={`story-bar-${row.key}`}
-                    className={`story-bar-row story-bar-row-${row.tone}${isGroupHighlighted ? ' story-bar-row-highlighted' : ''}${isGroupDimmed ? ' story-bar-row-dimmed' : ''}`}
-                    onClick={() =>
-                      onJumpToHero({
-                        provinceCode: row.provinceCode,
-                        regionId: row.regionId,
-                        kwh: 200,
-                        mode: 'annual_avg',
-                      })
-                    }
-                  >
-                    <div className="story-bar-top">
-                      <span className="story-bar-label">{row.label}</span>
-                      <span className="story-bar-meta tnum">
-                        首档 {formatPrice(row.basePrice)}元 ·{' '}
-                        <strong>¥{formatYuan(row.bill200)}</strong>
-                      </span>
-                    </div>
-                    <div className="story-bar-track" aria-hidden="true">
-                      <span
-                        className={`story-bar-fill story-bar-fill-${row.tone}`}
-                        style={{
-                          width: `${widthPct.toFixed(1)}%`,
-                          transitionDelay: `${idx * 55}ms`,
-                        }}
-                      />
-                    </div>
-                  </button>
+                  <Fragment key={row.key}>
+                    <button
+                      type="button"
+                      data-testid={`story-bar-${row.key}`}
+                      data-story-selected={isHighlighted || undefined}
+                      className={`story-bar-row story-bar-row-${row.tone}${isHighlighted ? ' story-bar-row-highlighted' : ''}`}
+                      {...bars.trigger(row.key, 'chart')}
+                    >
+                      <div className="story-bar-top">
+                        <span className="story-bar-label">{row.label}</span>
+                        <span className="story-bar-meta tnum">
+                          首档 {formatPrice(row.basePrice)} 元/度 ·{' '}
+                          <strong>¥{formatYuan(row.bill200)}</strong>
+                        </span>
+                      </div>
+                      <div className="story-bar-track" aria-hidden="true">
+                        <span
+                          className={`story-bar-fill story-bar-fill-${row.tone}`}
+                          style={{
+                            width: `${widthPct.toFixed(1)}%`,
+                            transitionDelay: `${idx * 55}ms`,
+                          }}
+                        />
+                      </div>
+                    </button>
+                    {bars.isOpen(row.key, 'chart') && subregionDetails(row)}
+                  </Fragment>
                 );
               })}
+            </div>
+            <div className="story-chart-footer">
+              <span>全年均摊 · 每月 200 度 · 上海为基准</span>
+              <button
+                type="button"
+                className="story-action"
+                onClick={() => {
+                  const row = focusedBar ?? guangdongBar;
+                  const url = storyShareUrl('story-subregions', subregionScene(act3Data, row).target);
+                  setShareCard(createStoryShareImage(subregionShareContent(act3Data, row, url)));
+                }}
+              >
+                分享这张图
+              </button>
             </div>
           </div>
         </div>
       </section>
+      {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
     </div>
   );
 }
