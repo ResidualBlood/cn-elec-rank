@@ -356,10 +356,13 @@ export function App() {
 
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
-      const restoredStory: StoryReturn | undefined = event.state?.storyReturn;
+      const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as {
+        storyReturn?: StoryReturn;
+      };
       setShareCard(null);
       setStoryReturn(restoredStory ?? null);
       if (restoredStory) {
+        window.history.replaceState(entryState, '');
         setHasDraggedCurve(restoredStory.explored);
       }
       if (!restoredStory && window.location.search === lastSyncedSearchRef.current) {
