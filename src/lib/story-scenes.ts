@@ -8,10 +8,7 @@ import {
   type buildSubregionData,
 } from './story-charts';
 import type { StoryShareContent } from './story-share-card';
-import type { StoryJumpTarget } from './story-state';
-
-export type FlowStoryFocus = 'XZ' | 'XJ';
-export type ReversalStoryFocus = 'SH' | 'QH';
+import type { FlowStoryFocus, ReversalStoryFocus, StoryJumpTarget } from './story-state';
 
 type ReversalData = ReturnType<typeof buildReversalData>;
 type FlowData = ReturnType<typeof buildFlowData>;

@@ -13,7 +13,7 @@ import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
-import { storyScenarioState, type StoryJumpTarget } from './lib/story-state';
+import { storyScenarioState, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
 import {
   clampKwh,
   formatKwh,
@@ -40,6 +40,13 @@ const SEASON_OPTIONS: Array<{ value: CalculationMode; label: string }> = [
   { value: 'summer_jul', label: '7月夏季' },
   { value: 'winter_jan', label: '1月冬季' },
 ];
+
+interface StoryReturn {
+  origin: StoryOrigin;
+  buttonId: string;
+  viewportTop: number;
+  explored: boolean;
+}
 
 function easeOutCubic(progress: number): number {
   const inv = 1 - progress;
@@ -104,7 +111,8 @@ export function App() {
   const [mode, setMode] = useState<CalculationMode>(initialState.mode);
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
-  const [billShare, setBillShare] = useState<ShareImage | null>(null);
+  const [shareCard, setShareCard] = useState<ShareImage | null>(null);
+  const [storyReturn, setStoryReturn] = useState<StoryReturn | null>(null);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
   const [hasDraggedCurve, setHasDraggedCurve] = useState(false);
@@ -329,22 +337,32 @@ export function App() {
     }
   }, [urlStatePayload]);
 
-  useEffect(() => {
-    const handlePopState = (event: PopStateEvent): void => {
-      const storyReturn = event.state?.storyReturn;
-      if (storyReturn) {
-        window.requestAnimationFrame(() => {
-          const trigger = document.getElementById(storyReturn.buttonId);
-          if (trigger) {
-            trigger.focus({ preventScroll: true });
-            window.scrollBy({
-              top: trigger.getBoundingClientRect().top - storyReturn.viewportTop,
-              behavior: 'instant',
-            });
-          }
+  useLayoutEffect(() => {
+    if (!storyReturn) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const trigger = document.getElementById(storyReturn.buttonId);
+      if (trigger) {
+        trigger.focus({ preventScroll: true });
+        window.scrollBy({
+          top: trigger.getBoundingClientRect().top - storyReturn.viewportTop,
+          behavior: 'instant',
         });
       }
-      if (window.location.search === lastSyncedSearchRef.current) {
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [storyReturn]);
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent): void => {
+      const restoredStory: StoryReturn | undefined = event.state?.storyReturn;
+      setShareCard(null);
+      setStoryReturn(restoredStory ?? null);
+      if (restoredStory) {
+        setHasDraggedCurve(restoredStory.explored);
+      }
+      if (!restoredStory && window.location.search === lastSyncedSearchRef.current) {
         return;
       }
       lastSyncedSearchRef.current = window.location.search;
@@ -389,7 +407,7 @@ export function App() {
       urlSyncTimerRef.current = null;
       try {
         window.history.replaceState(
-          null,
+          window.history.state,
           '',
           `${window.location.pathname}${query}${window.location.hash}`,
         );
@@ -412,13 +430,20 @@ export function App() {
   }, [shareUrl, showToast]);
 
   const handleOpenBillShare = (): void => {
-    const visibleBillUrl = `${buildShareUrl({ ...urlStatePayload, monthlyKwh }, provinces)}#statement`;
-    setBillShare(createBillShareImage({
-      selected: selectedResult,
-      ranked,
-      monthlyKwh,
+    const shareKwh = settleKwhTween() ?? monthlyKwh;
+    const settled = shareKwh === monthlyKwh;
+    const shareRanked = settled ? ranked : rankProvinces(provinces, shareKwh, mode, selectedRegions);
+    const shareSelected = shareRanked.find((item) => item.province.code === selectedProvince.code) ?? shareRanked[0];
+    const shareInsight = settled ? insights[0] : computeDynamicInsights(
+      provinces, shareRanked, selectedProvince.code, shareKwh, mode, selectedRegions,
+    )[0];
+    const visibleBillUrl = `${buildShareUrl({ ...urlStatePayload, monthlyKwh: shareKwh }, provinces)}#statement`;
+    setShareCard(createBillShareImage({
+      selected: shareSelected,
+      ranked: shareRanked,
+      monthlyKwh: shareKwh,
       mode,
-      insight: insights[0],
+      insight: shareInsight,
       shareUrl: visibleBillUrl,
     }));
   };
@@ -481,7 +506,7 @@ export function App() {
     }, 40);
   };
 
-  const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement): void => {
+  const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
     const query = serializeUrlState(scenario, provinces);
     if (urlSyncTimerRef.current !== null) {
@@ -490,12 +515,15 @@ export function App() {
     }
     const { pathname, hash } = window.location;
     const previousQuery = serializeUrlState(urlStatePayload, provinces);
+    const previousStory: StoryReturn = {
+      origin,
+      buttonId: trigger.id,
+      viewportTop: trigger.getBoundingClientRect().top,
+      explored: hasDraggedCurve,
+    };
     try {
       window.history.replaceState(
-        {
-          ...window.history.state,
-          storyReturn: { buttonId: trigger.id, viewportTop: trigger.getBoundingClientRect().top },
-        },
+        { ...window.history.state, storyReturn: previousStory },
         '',
         `${pathname}${previousQuery}${hash}`,
       );
@@ -504,6 +532,7 @@ export function App() {
     } catch {
       lastSyncedSearchRef.current = window.location.search;
     }
+    setStoryReturn(null);
     storyBillPendingRef.current = true;
     setSelectedProvinceCode(scenario.provinceCode);
     setSelectedRegions(scenario.selectedRegions);
@@ -838,7 +867,9 @@ export function App() {
 
         <StoryChapters
           provinces={provinces}
+          returnOrigin={storyReturn?.origin ?? null}
           onViewBill={handleStoryViewBill}
+          onShare={setShareCard}
         />
 
         <RankingBoard
@@ -890,7 +921,7 @@ export function App() {
         onSelectRegion={handleSelectRegion}
       />
 
-      {billShare && <ShareCardModal card={billShare} onClose={() => setBillShare(null)} />}
+      {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
 
       {toastMessage && (
         <div

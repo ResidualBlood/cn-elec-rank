@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { resolveCalloutLayout } from '../lib/curve-data';
 import { formatKwh, formatPrice, formatYuan } from '../lib/format';
 import type { ShareImage } from '../lib/share-image';
@@ -20,21 +20,28 @@ import {
   reversalShareContent,
   subregionScene,
   subregionShareContent,
-  type FlowStoryFocus,
-  type ReversalStoryFocus,
 } from '../lib/story-scenes';
 import { createStoryShareImage } from '../lib/story-share-card';
-import { storyScenarioState, type StoryChapterId, type StoryJumpTarget } from '../lib/story-state';
+import {
+  storyScenarioState,
+  type FlowStoryFocus,
+  type ReversalStoryFocus,
+  type StoryChapterId,
+  type StoryJumpTarget,
+  type StoryOrigin,
+  type StorySelection,
+} from '../lib/story-state';
 import { calcProvinceBill, resolveRegion, type ProvinceTariff } from '../lib/tariff-calc';
 import { buildShareUrl, parseUrlState } from '../lib/url-state';
 import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
-import { ShareCardModal } from './ShareCardModal';
 import { StoryDetail, useStoryDisclosure } from './StoryDetail';
 import './story-interactions.css';
 
 interface StoryChaptersProps {
   provinces: readonly ProvinceTariff[];
-  onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement) => void;
+  returnOrigin: StoryOrigin | null;
+  onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin) => void;
+  onShare: (card: ShareImage) => void;
 }
 
 interface FlowParticle {
@@ -86,7 +93,7 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
+export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: StoryChaptersProps) {
   const act1Ref = useRef<HTMLDivElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
@@ -96,7 +103,6 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
 
   const [act1HoverKwh, setAct1HoverKwh] = useState<number | null>(null);
   const [act2HoverKwh, setAct2HoverKwh] = useState<number | null>(null);
-  const [shareCard, setShareCard] = useState<ShareImage | null>(null);
   const flowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const flowWrapRef = useRef<HTMLDivElement | null>(null);
   const flowRedrawRef = useRef<(() => void) | null>(null);
@@ -150,6 +156,18 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
   const reversal = useStoryDisclosure<ReversalStoryFocus>(initialReversal);
   const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow);
   const bars = useStoryDisclosure(initialBar?.key ?? null, 'chart');
+  const { restore: restoreReversal } = reversal;
+  const { restore: restoreFlow } = flow;
+  const { restore: restoreBar } = bars;
+  useLayoutEffect(() => {
+    if (returnOrigin?.chapter === 'story-reversal') {
+      restoreReversal(returnOrigin.selection);
+    } else if (returnOrigin?.chapter === 'story-reverse-tier') {
+      restoreFlow(returnOrigin.selection);
+    } else if (returnOrigin?.chapter === 'story-subregions') {
+      restoreBar(returnOrigin.selection);
+    }
+  }, [returnOrigin, restoreReversal, restoreFlow, restoreBar]);
   const act1Focus = reversal.selection?.key ?? null;
   const act2Focus = flow.selection?.key ?? null;
   const act3Focus = bars.selection?.key ?? null;
@@ -614,12 +632,30 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
 
   const reversalDetails = (focus: ReversalStoryFocus) => {
     const scene = reversalScene(act1Data, focus);
-    return <StoryDetail {...scene} id={reversal.id} onClose={reversal.close} onViewBill={(trigger) => onViewBill(scene.target, trigger)} />;
+    return (
+      <StoryDetail
+        {...scene}
+        id={reversal.id}
+        onClose={reversal.close}
+        onViewBill={(trigger) => onViewBill(scene.target, trigger, {
+          chapter: 'story-reversal', selection: { key: focus, placement: 'text' },
+        })}
+      />
+    );
   };
 
-  const subregionDetails = (row: SubregionBarRow) => {
+  const subregionDetails = (row: SubregionBarRow, placement: StorySelection['placement']) => {
     const scene = subregionScene(act3Data, row);
-    return <StoryDetail {...scene} id={bars.id} onClose={bars.close} onViewBill={(trigger) => onViewBill(scene.target, trigger)} />;
+    return (
+      <StoryDetail
+        {...scene}
+        id={bars.id}
+        onClose={bars.close}
+        onViewBill={(trigger) => onViewBill(scene.target, trigger, {
+          chapter: 'story-subregions', selection: { key: row.key, placement },
+        })}
+      />
+    );
   };
 
   const flowDetails = act2Focus ? flowScene(act2Data, act2Focus) : null;
@@ -935,7 +971,7 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                 onClick={() => {
                   const focus = act1Focus ?? 'SH';
                   const url = storyShareUrl('story-reversal', reversalScene(act1Data, focus).target);
-                  setShareCard(createStoryShareImage(reversalShareContent(act1Data, focus, url)));
+                  onShare(createStoryShareImage(reversalShareContent(act1Data, focus, url)));
                 }}
               >
                 分享这张图
@@ -973,12 +1009,14 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                 ¥{formatYuan(act2Data.at400.xzBill)}
               </button>。
             </p>
-            {flowDetails && (
+            {flowDetails && act2Focus && (
               <StoryDetail
                 {...flowDetails}
                 id={flow.id}
                 onClose={flow.close}
-                onViewBill={(trigger) => onViewBill(flowDetails.target, trigger)}
+                onViewBill={(trigger) => onViewBill(flowDetails.target, trigger, {
+                  chapter: 'story-reverse-tier', selection: { key: act2Focus, placement: 'text' },
+                })}
               />
             )}
           </div>
@@ -1040,7 +1078,7 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                 onClick={() => {
                   const focus = act2Focus ?? 'XZ';
                   const url = storyShareUrl('story-reverse-tier', flowScene(act2Data, focus).target);
-                  setShareCard(createStoryShareImage(flowShareContent(act2Data, focus, url)));
+                  onShare(createStoryShareImage(flowShareContent(act2Data, focus, url)));
                 }}
               >
                 分享这张图
@@ -1091,7 +1129,7 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                 （<span className="editorial-num tnum">{formatPrice(act3Data.nm1Price)}</span> →{' '}
                 <span className="editorial-num tnum">{formatPrice(act3Data.nm4Price)}</span> 元/度）。点图中的价区，可查看它和上海的月费差。
               </p>
-              {focusedBar && bars.selection?.placement === 'text' && subregionDetails(focusedBar)}
+              {focusedBar && bars.selection?.placement === 'text' && subregionDetails(focusedBar, 'text')}
             </div>
           </div>
 
@@ -1129,7 +1167,7 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                         />
                       </div>
                     </button>
-                    {bars.isOpen(row.key, 'chart') && subregionDetails(row)}
+                    {bars.isOpen(row.key, 'chart') && subregionDetails(row, 'chart')}
                   </Fragment>
                 );
               })}
@@ -1142,7 +1180,7 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
                 onClick={() => {
                   const row = focusedBar ?? guangdongBar;
                   const url = storyShareUrl('story-subregions', subregionScene(act3Data, row).target);
-                  setShareCard(createStoryShareImage(subregionShareContent(act3Data, row, url)));
+                  onShare(createStoryShareImage(subregionShareContent(act3Data, row, url)));
                 }}
               >
                 分享这张图
@@ -1151,7 +1189,6 @@ export function StoryChapters({ provinces, onViewBill }: StoryChaptersProps) {
           </div>
         </div>
       </section>
-      {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
     </div>
   );
 }

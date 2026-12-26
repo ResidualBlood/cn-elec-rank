@@ -1,11 +1,16 @@
-import { useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import type { StorySelection } from '../lib/story-state';
 
-type Placement = 'text' | 'chart';
+type Placement = StorySelection['placement'];
 
 export function useStoryDisclosure<Key extends string>(initialKey: Key | null, placement: Placement = 'text') {
   const id = useId();
   const opener = useRef<HTMLButtonElement | null>(null);
   const [selection, setSelection] = useState(initialKey ? { key: initialKey, placement } : null);
+  const restore = useCallback((previous: StorySelection<Key>): void => {
+    opener.current = null;
+    setSelection(previous);
+  }, []);
 
   const close = (): void => {
     const trigger = opener.current ?? (
@@ -43,7 +48,7 @@ export function useStoryDisclosure<Key extends string>(initialKey: Key | null, p
     }
   };
 
-  return { id, selection, isOpen, trigger, close, onKeyDown };
+  return { id, selection, isOpen, trigger, close, onKeyDown, restore };
 }
 
 export interface StoryFact {
