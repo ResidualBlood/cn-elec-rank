@@ -15,6 +15,8 @@ export type StoryOrigin =
   | { chapter: 'story-reverse-tier'; selection: StorySelection<FlowStoryFocus> }
   | { chapter: 'story-subregions'; selection: StorySelection };
 
+export type StoryEntrySelection = StoryOrigin | { chapter: StoryChapterId; selection: null };
+
 export interface StoryJumpTarget {
   provinceCode: string;
   regionId?: string;

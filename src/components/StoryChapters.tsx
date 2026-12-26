@@ -25,6 +25,7 @@ import {
   type FlowStoryFocus,
   type ReversalStoryFocus,
   type StoryChapterId,
+  type StoryEntrySelection,
   type StoryJumpTarget,
   type StoryOrigin,
   type StorySelection,
@@ -38,7 +39,8 @@ import './story-interactions.css';
 interface StoryChaptersProps {
   provinces: readonly ProvinceTariff[];
   data: ReturnType<typeof buildStoryData>;
-  returnOrigin: StoryOrigin | null;
+  returnOrigin: StoryEntrySelection | null;
+  onSelectionChange: (selection: StoryEntrySelection) => void;
   onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin) => void;
   onShare: (card: ShareImage) => void;
 }
@@ -92,7 +94,7 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, data, returnOrigin, onViewBill, onShare }: StoryChaptersProps) {
+export function StoryChapters({ provinces, data, returnOrigin, onSelectionChange, onViewBill, onShare }: StoryChaptersProps) {
   const act1Ref = useRef<HTMLDivElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
@@ -131,9 +133,12 @@ export function StoryChapters({ provinces, data, returnOrigin, onViewBill, onSha
       })
     : undefined;
 
-  const reversal = useStoryDisclosure<ReversalStoryFocus>(initialReversal);
-  const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow);
-  const bars = useStoryDisclosure(initialBar?.key ?? null, 'chart');
+  const reversal = useStoryDisclosure<ReversalStoryFocus>(initialReversal, (selection) =>
+    onSelectionChange({ chapter: 'story-reversal', selection }));
+  const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow, (selection) =>
+    onSelectionChange({ chapter: 'story-reverse-tier', selection }));
+  const bars = useStoryDisclosure(initialBar?.key ?? null, (selection) =>
+    onSelectionChange({ chapter: 'story-subregions', selection }), 'chart');
   const { restore: restoreReversal } = reversal;
   const { restore: restoreFlow } = flow;
   const { restore: restoreBar } = bars;

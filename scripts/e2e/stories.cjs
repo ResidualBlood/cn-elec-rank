@@ -176,6 +176,8 @@ async function checkUpdatedStorySelection(browser, base) {
   const url = new URL(await decode(page, await modal.getByTestId('share-card-qr').getAttribute('src')));
   assert.equal(url.searchParams.get('p'), 'QH');
   await modal.getByRole('button', { name: '关闭分享卡片弹窗' }).click();
+  await page.reload();
+  await detail.getByText('400 度时，青海反超北京').waitFor();
   await detail.getByRole('button', { name: '收起本段说明' }).click();
   await ranking.click();
   await page.waitForURL('**#ranking');

@@ -3,20 +3,29 @@ import type { StorySelection } from '../lib/story-state';
 
 type Placement = StorySelection['placement'];
 
-export function useStoryDisclosure<Key extends string>(initialKey: Key | null, placement: Placement = 'text') {
+export function useStoryDisclosure<Key extends string>(
+  initialKey: Key | null,
+  onSelectionChange: (selection: StorySelection<Key> | null) => void,
+  placement: Placement = 'text',
+) {
   const id = useId();
   const opener = useRef<HTMLButtonElement | null>(null);
   const [selection, setSelection] = useState(initialKey ? { key: initialKey, placement } : null);
-  const restore = useCallback((previous: StorySelection<Key>): void => {
+  const restore = useCallback((previous: StorySelection<Key> | null): void => {
     opener.current = null;
     setSelection(previous);
   }, []);
+
+  const changeSelection = (next: StorySelection<Key> | null): void => {
+    setSelection(next);
+    onSelectionChange(next);
+  };
 
   const close = (): void => {
     const trigger = opener.current ?? (
       selection ? document.getElementById(`${id}-${selection.placement}-${selection.key}`) : null
     );
-    setSelection(null);
+    changeSelection(null);
     trigger?.focus({ preventScroll: true });
     opener.current = null;
   };
@@ -35,7 +44,7 @@ export function useStoryDisclosure<Key extends string>(initialKey: Key | null, p
           close();
         } else {
           opener.current = event.currentTarget;
-          setSelection({ key, placement: at });
+          changeSelection({ key, placement: at });
         }
       },
     };

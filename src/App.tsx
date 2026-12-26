@@ -16,7 +16,7 @@ import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
 import { buildStoryData } from './lib/story-charts';
-import { storyScenarioState, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
+import { storyScenarioState, type StoryEntrySelection, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
 import {
   clampKwh,
   formatPrice,
@@ -46,6 +46,11 @@ interface StoryReturn {
   buttonId: string;
   viewportTop: number;
   explored: boolean;
+}
+
+interface StoryHistoryState {
+  storyReturn?: StoryReturn | null;
+  storySelection?: StoryEntrySelection;
 }
 
 function easeOutCubic(progress: number): number {
@@ -119,7 +124,8 @@ export function App() {
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
   const [shareCard, setShareCard] = useState<ShareImage | null>(null);
   const [storyReturn, setStoryReturn] = useState<StoryReturn | null>(null);
-  const [previewOrigin, setPreviewOrigin] = useState<StoryOrigin | null>(null);
+  const [storySelection, setStorySelection] = useState<StoryEntrySelection | null>(() =>
+    (window.history.state as StoryHistoryState | null)?.storySelection ?? null);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
   const [hasDraggedCurve, setHasDraggedCurve] = useState(false);
@@ -353,7 +359,7 @@ export function App() {
       previewAnchorRef.current = null;
       return positionShareAnchor(chapter, prefersReducedMotion() ? 'instant' : 'smooth');
     }
-  }, [previewOrigin]);
+  }, [storySelection]);
 
   useLayoutEffect(() => {
     if (!storyReturn) {
@@ -374,14 +380,11 @@ export function App() {
 
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
-      const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as {
-        storyReturn?: StoryReturn;
-        previewOrigin?: StoryOrigin;
-      };
+      const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as StoryHistoryState;
       previewAnchorRef.current = null;
       setShareCard(null);
       setStoryReturn(restoredStory ?? null);
-      setPreviewOrigin(entryState.previewOrigin ?? null);
+      setStorySelection(entryState.storySelection ?? null);
       if (restoredStory) {
         window.history.replaceState(entryState, '');
         setHasDraggedCurve(restoredStory.explored);
@@ -544,20 +547,26 @@ export function App() {
     }
     if (hash === chapterHash) {
       window.history.replaceState(
-        { ...window.history.state, storyReturn: null, previewOrigin: origin },
+        { ...window.history.state, storyReturn: null, storySelection: origin },
         '', `${pathname}${query}${chapterHash}`,
       );
     } else {
       if (query !== search) {
         window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
       }
-      window.history.pushState({ previewOrigin: origin }, '', `${pathname}${query}${chapterHash}`);
+      window.history.pushState({ storySelection: origin }, '', `${pathname}${query}${chapterHash}`);
     }
     lastSyncedSearchRef.current = query;
     previewAnchorRef.current = origin.chapter;
     setStoryReturn(null);
-    setPreviewOrigin({ ...origin });
+    setStorySelection({ ...origin });
   }, [curveIntro, provinces, urlStatePayload]);
+
+  const handleStorySelectionChange = useCallback((selection: StoryEntrySelection): void => {
+    if (window.location.hash === `#${selection.chapter}`) {
+      window.history.replaceState({ ...window.history.state, storySelection: selection }, '');
+    }
+  }, []);
 
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
@@ -586,7 +595,7 @@ export function App() {
       lastSyncedSearchRef.current = window.location.search;
     }
     setStoryReturn(null);
-    setPreviewOrigin(null);
+    setStorySelection(null);
     storyBillPendingRef.current = true;
     setSelectedProvinceCode(scenario.provinceCode);
     setSelectedRegions(scenario.selectedRegions);
@@ -873,7 +882,8 @@ export function App() {
         <StoryChapters
           provinces={provinces}
           data={storyData}
-          returnOrigin={storyReturn?.origin ?? previewOrigin}
+          returnOrigin={storyReturn?.origin ?? storySelection}
+          onSelectionChange={handleStorySelectionChange}
           onViewBill={handleStoryViewBill}
           onShare={setShareCard}
         />
