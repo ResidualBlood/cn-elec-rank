@@ -71,6 +71,7 @@ export function App() {
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
+  const [hasDraggedCurve, setHasDraggedCurve] = useState(false);
   const [isKwhTweening, setIsKwhTweening] = useState<boolean>(false);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
   const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
@@ -501,7 +502,12 @@ export function App() {
       </header>
 
       <main>
-        <section className="hero-stage-section" id="curve" aria-label="31 省电价折线互动舞台">
+        <section
+          className="hero-stage-section"
+          id="curve"
+          aria-label="31 省电价折线互动舞台"
+          data-curve-explored={hasDraggedCurve}
+        >
           <div className="hero-fullbleed-canvas">
             <div className="hero-editorial-head">
               <p className="editorial-kicker">
@@ -509,7 +515,7 @@ export function App() {
               </p>
               <h1 className="hero-display-title">
                 <span className="hero-title-line">同样一度电，</span>
-                <span className="hero-title-line">在 31 个省走出 31 条折线</span>
+                <span className="hero-title-line">31 省各有电价</span>
               </h1>
             </div>
 
@@ -518,12 +524,16 @@ export function App() {
               selectedRegions={selectedRegions}
               selectedResult={selectedResult}
               compareResult={compareResult}
-              ranked={ranked}
               monthlyKwh={monthlyKwh}
               mode={mode}
               onChangeKwh={setKwhImmediate}
               onSelectProvince={handleSelectPrimaryProvince}
-              onDraggingChange={setIsCurveDragging}
+              onDraggingChange={(dragging) => {
+                setIsCurveDragging(dragging);
+                if (dragging) {
+                  setHasDraggedCurve(true);
+                }
+              }}
             />
           </div>
 

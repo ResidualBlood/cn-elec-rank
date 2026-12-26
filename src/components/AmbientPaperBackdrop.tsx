@@ -165,7 +165,7 @@ function createXuanPaperTileUrl(): string {
       const gx = heightMap[row + ((x + 1) & mask)] - heightMap[row + ((x + mask) & mask)];
       const gy = heightMap[downRow + x] - heightMap[upRow + x];
       const lit = (gx + gy) * SQRT_HALF;
-      const ridge = clamp(lit * 12.2 + heightMap[idx] * 2.9, -8.5, 8.5);
+      const ridge = clamp(lit * 12.2 + heightMap[idx] * 2.9, -8.5, 8.5) * 0.68;
       const warmShift = (rand() - 0.48) * 1.1;
       const pIdx = idx * 4;
       data[pIdx] = Math.round(clamp(247 + ridge + warmShift * 0.7, 228, 255));
@@ -176,6 +176,7 @@ function createXuanPaperTileUrl(): string {
   }
   ctx.putImageData(img, 0, 0);
 
+  ctx.globalAlpha = 0.68;
   ctx.lineCap = 'round';
   for (let i = 0; i < 76; i += 1) {
     const x = rand() * size;

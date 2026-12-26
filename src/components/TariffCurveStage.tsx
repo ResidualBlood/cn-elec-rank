@@ -14,6 +14,7 @@ import {
   formatProvinceCardName,
   formatProvinceWithRegion,
   formatYuan,
+  getModeLabel,
 } from '../lib/format';
 import {
   calcProvinceBill,
@@ -28,7 +29,6 @@ interface TariffCurveStageProps {
   selectedRegions: Readonly<Record<string, string>>;
   selectedResult: RankedProvinceResult;
   compareResult: RankedProvinceResult | null;
-  ranked: readonly RankedProvinceResult[];
   monthlyKwh: number;
   mode: CalculationMode;
   onChangeKwh: (kwh: number) => void;
@@ -37,12 +37,10 @@ interface TariffCurveStageProps {
 }
 
 interface HoverInfo {
-  code: string;
   name: string;
   kwh: number;
   avgPrice: number;
   deltaPrice: number;
-  monthlyBill: number;
   x: number;
   y: number;
 }
@@ -73,14 +71,13 @@ interface CurveAnimState {
   prices: Map<string, Float64Array>;
   velocities: Map<string, Float64Array>;
   anchorPrice: number;
-  anchorVelocity: number;
   pxPerYuan: number;
   pxPerYuanVelocity: number;
   revealStartTime: number | null;
   revealProgress: number;
   nudgeState: 'pending' | 'active' | 'done' | 'skipped';
   nudgeStartTime: number | null;
-  nudgeOffsetKwh: number;
+  nudgeOffset: number;
   dialAngle: number;
   pulsePhase: number;
   frameCount: number;
@@ -91,7 +88,7 @@ const SPRING_STIFFNESS = 185;
 const SPRING_DAMPING = 22;
 const REVEAL_DURATION_MS = 1000;
 const NUDGE_DURATION_MS = 1200;
-const NUDGE_AMPLITUDE_KWH = 30;
+const NUDGE_AMPLITUDE = 3;
 const DIAL_TICK_COUNT = 16;
 let hasNudgedInMemory = false;
 const SANS_FONT =
@@ -193,6 +190,32 @@ function drawRoundedRectPath(
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
+}
+
+function findDrawnCrossover(
+  xs: Float64Array,
+  primary: Float64Array,
+  compare: Float64Array,
+  targetX: number,
+): { x: number; y: number } | null {
+  let closest: { x: number; y: number } | null = null;
+  for (let i = 1; i < xs.length; i += 1) {
+    const span = xs[i] - xs[i - 1];
+    if (targetX < xs[i - 1] - span || targetX > xs[i] + span) {
+      continue;
+    }
+    const from = primary[i - 1] - compare[i - 1];
+    const to = primary[i] - compare[i];
+    if (from * to > 0 || from === to) {
+      continue;
+    }
+    const fraction = from / (from - to);
+    const x = xs[i - 1] + span * fraction;
+    if (!closest || Math.abs(x - targetX) < Math.abs(closest.x - targetX)) {
+      closest = { x, y: primary[i - 1] + (primary[i] - primary[i - 1]) * fraction };
+    }
+  }
+  return closest;
 }
 
 function drawPolylinePulse(
@@ -303,7 +326,6 @@ function syncAnimGrid(
       anim.velocities.set(s.province.code, new Float64Array(nextKwhs.length));
     }
     anim.anchorPrice = selectedAvgPrice;
-    anim.anchorVelocity = 0;
     anim.revealStartTime = null;
     anim.revealProgress = reduced ? 1 : 0;
     anim.initialized = true;
@@ -333,7 +355,6 @@ export function TariffCurveStage({
   selectedRegions,
   selectedResult,
   compareResult,
-  ranked,
   monthlyKwh,
   mode,
   onChangeKwh,
@@ -348,6 +369,9 @@ export function TariffCurveStage({
     pointerType: string;
     startX: number;
     startY: number;
+    plotClientLeft: number;
+    plotClientWidth: number;
+    grabOffset: number;
     moved: boolean;
     captured: boolean;
     lockedXMax: number;
@@ -359,6 +383,9 @@ export function TariffCurveStage({
     pointerType: 'mouse',
     startX: 0,
     startY: 0,
+    plotClientLeft: 0,
+    plotClientWidth: 1,
+    grabOffset: 0,
     moved: false,
     captured: false,
     lockedXMax: DEFAULT_X_MAX,
@@ -366,9 +393,14 @@ export function TariffCurveStage({
     startedOnKnob: false,
   });
 
-  const [containerWidth, setContainerWidth] = useState<number>(1440);
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof document === 'undefined' ? 1440 : Math.min(2200, document.documentElement.clientWidth),
+  );
   const [viewportHeight, setViewportHeight] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerHeight : 900,
+  );
+  const [isWideDesktop, setIsWideDesktop] = useState(() =>
+    typeof window === 'undefined' || window.innerWidth >= 1080,
   );
   const [titleBounds, setTitleBounds] = useState<{ bottom: number; right: number }>({
     bottom: 0,
@@ -386,14 +418,13 @@ export function TariffCurveStage({
     prices: new Map(),
     velocities: new Map(),
     anchorPrice: selectedResult.avgPrice,
-    anchorVelocity: 0,
     pxPerYuan: 520,
     pxPerYuanVelocity: 0,
     revealStartTime: null,
     revealProgress: 0,
     nudgeState: 'pending',
     nudgeStartTime: null,
-    nudgeOffsetKwh: 0,
+    nudgeOffset: 0,
     dialAngle: 0,
     pulsePhase: 0,
     frameCount: 0,
@@ -412,6 +443,7 @@ export function TariffCurveStage({
     if (!node) {
       return;
     }
+    const headEl = node.parentElement?.querySelector('.hero-editorial-head');
     const updateLayoutMetrics = (): void => {
       const containerRect = node.getBoundingClientRect();
       const next = Math.round(containerRect.width);
@@ -421,11 +453,15 @@ export function TariffCurveStage({
       if (typeof window !== 'undefined' && window.innerHeight > 0) {
         setViewportHeight(window.innerHeight);
       }
-      const headEl = node.parentElement?.querySelector('.hero-editorial-head');
-      if (headEl && next >= 1080) {
-        const headRect = headEl.getBoundingClientRect();
-        const relBottom = Math.max(0, Math.ceil(headRect.bottom - containerRect.top));
-        const relRight = Math.max(0, Math.ceil(headRect.right - containerRect.left));
+      const wideDesktop = window.innerWidth >= 1080;
+      setIsWideDesktop(wideDesktop);
+      if (headEl && wideDesktop) {
+        const lines = Array.from(headEl.querySelectorAll('.hero-title-line'), (line) => {
+          const rect = line.getBoundingClientRect();
+          return { bottom: rect.bottom - containerRect.top, right: rect.right - containerRect.left };
+        });
+        const relBottom = Math.ceil(Math.max(...lines.map((line) => line.bottom)));
+        const relRight = Math.ceil(Math.max(...lines.map((line) => line.right)));
         setTitleBounds((prev) =>
           prev.bottom === relBottom && prev.right === relRight
             ? prev
@@ -439,26 +475,25 @@ export function TariffCurveStage({
     };
     updateLayoutMetrics();
     window.addEventListener('resize', updateLayoutMetrics);
+    headEl?.addEventListener('transitionend', updateLayoutMetrics);
+    headEl?.addEventListener('transitioncancel', updateLayoutMetrics);
     if (typeof document !== 'undefined' && 'fonts' in document) {
       document.fonts.ready.then(() => updateLayoutMetrics()).catch(() => undefined);
     }
-    if (typeof ResizeObserver === 'undefined') {
-      return () => window.removeEventListener('resize', updateLayoutMetrics);
-    }
-    const observer = new ResizeObserver(() => updateLayoutMetrics());
-    observer.observe(node);
-    const headEl = node.parentElement?.querySelector('.hero-editorial-head');
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateLayoutMetrics);
+    observer?.observe(node);
     if (headEl) {
-      observer.observe(headEl);
+      observer?.observe(headEl);
     }
     return () => {
       window.removeEventListener('resize', updateLayoutMetrics);
-      observer.disconnect();
+      headEl?.removeEventListener('transitionend', updateLayoutMetrics);
+      headEl?.removeEventListener('transitioncancel', updateLayoutMetrics);
+      observer?.disconnect();
     };
   }, []);
 
   const isCompact = containerWidth < 680;
-  const isWideDesktop = containerWidth >= 1080;
   const xMax = isDragging
     ? dragStateRef.current.lockedXMax
     : computeCurveXMax(monthlyKwh);
@@ -469,58 +504,36 @@ export function TariffCurveStage({
   );
 
   const geometry = useMemo<LayoutGeometry>(() => {
-    const width = Math.max(320, containerWidth);
+    const width = containerWidth;
     const height = isCompact
-      ? 312
+      ? 278
       : isWideDesktop
-        ? Math.max(540, Math.min(760, Math.round(viewportHeight * 0.62)))
-        : 436;
+        ? Math.max(510, Math.min(810, Math.round(viewportHeight * 0.655)))
+        : 374;
 
     const pad = isCompact
-      ? { left: 54, right: 20, top: 38, bottom: 44 }
+      ? { left: 44, right: 25, top: 15, bottom: 40 }
       : isWideDesktop
         ? {
-            left: 84,
-            right: width >= 1560 ? 248 : 236,
-            top: width >= 1560 ? 112 : 98,
-            bottom: 48,
+            left: width >= 1560 ? 76 : 64,
+            right: width >= 1560 ? 218 : 200,
+            top: 137,
+            bottom: 40,
           }
-        : { left: 74, right: 214, top: 44, bottom: 48 };
+        : { left: 58, right: 162, top: 22, bottom: 40 };
 
     const plotLeft = pad.left;
-    const plotW = Math.max(120, width - pad.left - pad.right);
+    const plotW = Math.max(1, width - pad.left - pad.right);
     const plotRight = plotLeft + plotW;
     const plotBottom = height - pad.bottom;
 
-    const fallbackTitleBottom = isWideDesktop ? (width >= 1560 ? 204 : 178) : 0;
-    const fallbackTitleRight = isWideDesktop
-      ? Math.min(plotRight - 140, Math.max(640, width * 0.46))
-      : 0;
-    const measuredTitleBottom = isWideDesktop
-      ? Math.max(fallbackTitleBottom, titleBounds.bottom)
-      : 0;
-    const measuredTitleRight = isWideDesktop
-      ? Math.max(fallbackTitleRight, titleBounds.right)
-      : 0;
-
-    const titleClearBottom = isWideDesktop ? measuredTitleBottom + 10 : 0;
-    const titleClearRight = isWideDesktop
-      ? Math.min(plotRight - 60, measuredTitleRight + 20)
-      : 0;
-
-    const safeTop = isWideDesktop
-      ? Math.max(pad.top, measuredTitleBottom + 24)
-      : pad.top;
-    const safeBottom = plotBottom - 28;
-    const minBand = isCompact ? 62 : 76;
-    const desiredHorizon = isCompact
-      ? Math.round((safeTop + safeBottom) * 0.5)
-      : Math.round(Math.max(height * 0.54, safeTop + (safeBottom - safeTop) * 0.48));
-    const horizonY = Math.max(
-      safeTop + minBand,
-      Math.min(safeBottom - minBand, desiredHorizon),
-    );
-    const plotTop = isWideDesktop ? Math.max(46, Math.min(safeTop - 16, pad.top)) : pad.top;
+    const titleClearBottom = isWideDesktop ? (titleBounds.bottom || height * 0.42) + 13 : 0;
+    const titleClearRight = isWideDesktop ? (titleBounds.right || width * 0.49) + 20 : 0;
+    const safeTop = pad.top;
+    const safeBottom = plotBottom - (isCompact ? 13 : 22);
+    const horizonY = Math.round(isWideDesktop
+      ? height * 0.59 + Math.min(16, Math.max(0, (width - 1450) * 0.04))
+      : (safeTop + safeBottom) * 0.55);
 
     return {
       width,
@@ -530,33 +543,35 @@ export function TariffCurveStage({
       plotLeft,
       plotRight,
       plotW,
-      plotTop,
+      plotTop: pad.top,
       plotBottom,
       safeTop,
       safeBottom,
       horizonY,
       titleClearBottom,
       titleClearRight,
-      knobR: isCompact ? 13 : 17.5,
-      dialOuterR: isCompact ? 20 : 29,
-      dialTickInnerR: isCompact ? 17 : 25,
-      haloR: isCompact ? 26 : 38,
+      knobR: isCompact ? 14 : 19,
+      dialOuterR: isCompact ? 21 : 30,
+      dialTickInnerR: isCompact ? 18 : 26,
+      haloR: isCompact ? 32 : 53,
     };
   }, [containerWidth, isCompact, isWideDesktop, titleBounds.bottom, titleBounds.right, viewportHeight]);
 
+  const compareProvince = compareResult?.province;
+  const compareRegionId = compareResult?.region.id;
   const compareCrossovers = useMemo(() => {
-    if (!compareResult || compareResult.province.code === selectedResult.province.code) {
+    if (!compareProvince || compareProvince.code === selectedResult.province.code) {
       return [];
     }
     return computeProvinceCrossovers(
       selectedResult.province,
       selectedResult.region.id,
-      compareResult.province,
-      compareResult.region.id,
+      compareProvince,
+      compareRegionId,
       mode,
       curveData.xMax,
     );
-  }, [compareResult, curveData.xMax, mode, selectedResult.province, selectedResult.region.id]);
+  }, [compareProvince, compareRegionId, curveData.xMax, mode, selectedResult.province, selectedResult.region.id]);
 
   const latestRef = useRef({
     curveData,
@@ -566,7 +581,6 @@ export function TariffCurveStage({
     selectedResult,
     compareResult,
     compareCrossovers,
-    ranked,
   });
   latestRef.current = {
     curveData,
@@ -576,7 +590,6 @@ export function TariffCurveStage({
     selectedResult,
     compareResult,
     compareCrossovers,
-    ranked,
   };
 
   useEffect(() => {
@@ -596,7 +609,6 @@ export function TariffCurveStage({
         }
       }
       anim.anchorPrice = selectedResult.avgPrice;
-      anim.anchorVelocity = 0;
       anim.revealProgress = 1;
       renderOnceRef.current?.();
     }
@@ -649,17 +661,17 @@ export function TariffCurveStage({
 
     if (reduced) {
       animRef.current.nudgeState = 'skipped';
-      animRef.current.nudgeOffsetKwh = 0;
+      animRef.current.nudgeOffset = 0;
     } else if (hasNudgedInMemory) {
       animRef.current.nudgeState = 'done';
-      animRef.current.nudgeOffsetKwh = 0;
+      animRef.current.nudgeOffset = 0;
     }
 
     const cancelNudge = (): void => {
       const anim = animRef.current;
       if (anim.nudgeState === 'pending' || anim.nudgeState === 'active') {
         anim.nudgeState = 'done';
-        anim.nudgeOffsetKwh = 0;
+        anim.nudgeOffset = 0;
         hasNudgedInMemory = true;
       }
     };
@@ -690,7 +702,7 @@ export function TariffCurveStage({
       if (reduced) {
         anim.revealProgress = 1;
         anim.nudgeState = 'skipped';
-        anim.nudgeOffsetKwh = 0;
+        anim.nudgeOffset = 0;
       } else {
         if (anim.revealStartTime === null) {
           anim.revealStartTime = now;
@@ -707,20 +719,22 @@ export function TariffCurveStage({
           const nElapsed = Math.max(0, now - anim.nudgeStartTime);
           if (nElapsed >= NUDGE_DURATION_MS) {
             anim.nudgeState = 'done';
-            anim.nudgeOffsetKwh = 0;
+            anim.nudgeOffset = 0;
           } else {
             const p = nElapsed / NUDGE_DURATION_MS;
-            const direction = baseKwh + NUDGE_AMPLITUDE_KWH <= cd.xMax ? 1 : -1;
-            anim.nudgeOffsetKwh = direction * Math.sin(p * Math.PI) * NUDGE_AMPLITUDE_KWH;
+            anim.nudgeOffset = Math.sin(p * Math.PI * 2) * NUDGE_AMPLITUDE;
           }
         }
       }
 
-      const kwh = Math.max(0, Math.min(cd.xMax, baseKwh + anim.nudgeOffsetKwh));
+      const kwh = Math.max(0, Math.min(cd.xMax, baseKwh));
 
       const nSamples = cd.sampleKwhs.length;
       let globalMinPrice = Number.POSITIVE_INFINITY;
       let globalMaxPrice = Number.NEGATIVE_INFINITY;
+      let titleMaxPrice = Number.NEGATIVE_INFINITY;
+      const constrainTitle = geo.titleClearBottom > geo.safeTop;
+      const titleKwh = Math.max(0, ((geo.titleClearRight - geo.plotLeft) / geo.plotW) * cd.xMax);
 
       for (const s of cd.series) {
         const arr = anim.prices.get(s.province.code);
@@ -750,35 +764,29 @@ export function TariffCurveStage({
           if (arr[i] > globalMaxPrice) {
             globalMaxPrice = arr[i];
           }
+          if (constrainTitle && cd.sampleKwhs[i] <= titleKwh && arr[i] > titleMaxPrice) {
+            titleMaxPrice = arr[i];
+          }
+        }
+        if (constrainTitle) {
+          titleMaxPrice = Math.max(titleMaxPrice, samplePriceAtKwh(arr, cd.sampleKwhs, titleKwh));
         }
       }
 
       const selAnimArr = anim.prices.get(selectedCode);
-      const targetAnchorPrice = selAnimArr
+      anim.anchorPrice = selAnimArr
         ? samplePriceAtKwh(selAnimArr, cd.sampleKwhs, kwh)
         : sel.avgPrice;
 
-      if (reduced || dt <= 0 || isDraggingRef.current) {
-        anim.anchorPrice = targetAnchorPrice;
-        anim.anchorVelocity = 0;
-      } else {
-        const anchorDiff = targetAnchorPrice - anim.anchorPrice;
-        if (Math.abs(anchorDiff) < 1e-5 && Math.abs(anim.anchorVelocity) < 1e-5) {
-          anim.anchorPrice = targetAnchorPrice;
-          anim.anchorVelocity = 0;
-        } else {
-          const acc = anchorDiff * SPRING_STIFFNESS - anim.anchorVelocity * SPRING_DAMPING;
-          anim.anchorVelocity += acc * dt;
-          anim.anchorPrice += anim.anchorVelocity * dt;
-        }
-      }
-
-      const availAbove = Math.max(56, geo.horizonY - geo.safeTop);
-      const availBelow = Math.max(56, geo.safeBottom - geo.horizonY);
+      const availAbove = geo.horizonY - geo.safeTop;
+      const availBelow = geo.safeBottom - geo.horizonY;
       const maxAbove = Math.max(0.08, globalMaxPrice - anim.anchorPrice);
       const maxBelow = Math.max(0.08, anim.anchorPrice - globalMinPrice);
-      const maxCap = geo.isCompact ? 560 : 960;
-      const strictMaxScale = Math.min(availAbove / maxAbove, availBelow / maxBelow, maxCap);
+      const maxCap = geo.isCompact ? 650 : 1350;
+      const titleScale = constrainTitle && titleMaxPrice > anim.anchorPrice
+        ? (geo.horizonY - geo.titleClearBottom) / (titleMaxPrice - anim.anchorPrice)
+        : Number.POSITIVE_INFINITY;
+      const strictMaxScale = Math.min(availAbove / maxAbove, availBelow / maxBelow, maxCap, titleScale);
 
       if (reduced || dt <= 0 || !anim.frameCount) {
         anim.pxPerYuan = strictMaxScale;
@@ -888,23 +896,11 @@ export function TariffCurveStage({
         ctx.setLineDash([]);
         ctx.font = `400 ${geo.isCompact ? 10 : 11.5}px ${MONO_FONT}`;
         ctx.fillStyle = '#6E695F';
-        ctx.textAlign = tick === 0 ? 'left' : tick === cd.xMax ? 'right' : 'center';
+        ctx.textAlign = tick === 0 ? 'left' : tick === cd.xMax && !geo.isCompact ? 'right' : 'center';
         ctx.textBaseline = 'alphabetic';
-        ctx.fillText(`${tick}°`, px, geo.plotBottom + 22);
+        ctx.fillText(tick === cd.xMax ? `${tick} 度` : String(tick), px, geo.plotBottom + 22);
       }
 
-      if (!geo.isCompact) {
-        ctx.setLineDash([]);
-        ctx.font = `500 11px ${SANS_FONT}`;
-        ctx.fillStyle = '#878175';
-        ctx.textAlign = geo.isWideDesktop ? 'right' : 'left';
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillText(
-          '折合均价（元/度 · 相对选中省水平基准）',
-          geo.isWideDesktop ? geo.plotRight : geo.plotLeft,
-          Math.max(24, geo.plotTop - 10),
-        );
-      }
       ctx.restore();
 
       ctx.save();
@@ -937,14 +933,15 @@ export function TariffCurveStage({
       ctx.rect(geo.plotLeft - 4, 0, geo.plotW + 8, geo.horizonY);
       ctx.clip();
       const warmGrad = ctx.createLinearGradient(0, Math.min(envTop, geo.horizonY - 20), 0, geo.horizonY);
-      warmGrad.addColorStop(0, 'rgba(245, 158, 66, 0.56)');
-      warmGrad.addColorStop(0.45, 'rgba(232, 99, 67, 0.36)');
+      warmGrad.addColorStop(0, 'rgba(245, 158, 66, 0.41)');
+      warmGrad.addColorStop(0.45, 'rgba(232, 99, 67, 0.26)');
       warmGrad.addColorStop(1, 'rgba(242, 160, 136, 0.11)');
       ctx.fillStyle = warmGrad;
-      ctx.fillRect(geo.plotLeft - 4, 0, geo.plotW + 8, geo.horizonY);
+      ctx.fillRect(geo.plotLeft - 4, Math.min(envTop, geo.horizonY), geo.plotW + 8, Math.max(0, geo.horizonY - envTop));
       if (patternsRef.current.warm) {
+        ctx.globalAlpha = 0.64;
         ctx.fillStyle = patternsRef.current.warm;
-        ctx.fillRect(geo.plotLeft - 4, 0, geo.plotW + 8, geo.horizonY);
+        ctx.fillRect(geo.plotLeft - 4, Math.min(envTop, geo.horizonY), geo.plotW + 8, Math.max(0, geo.horizonY - envTop));
       }
       ctx.restore();
 
@@ -961,13 +958,14 @@ export function TariffCurveStage({
         Math.max(envBottom, geo.horizonY + 20),
       );
       coolGrad.addColorStop(0, 'rgba(92, 115, 204, 0.13)');
-      coolGrad.addColorStop(0.5, 'rgba(75, 99, 191, 0.34)');
-      coolGrad.addColorStop(1, 'rgba(61, 82, 168, 0.52)');
+      coolGrad.addColorStop(0.5, 'rgba(75, 99, 191, 0.25)');
+      coolGrad.addColorStop(1, 'rgba(61, 82, 168, 0.39)');
       ctx.fillStyle = coolGrad;
-      ctx.fillRect(geo.plotLeft - 4, geo.horizonY, geo.plotW + 8, geo.height - geo.horizonY);
+      ctx.fillRect(geo.plotLeft - 4, geo.horizonY, geo.plotW + 8, Math.max(0, envBottom - geo.horizonY));
       if (patternsRef.current.cool) {
+        ctx.globalAlpha = 0.64;
         ctx.fillStyle = patternsRef.current.cool;
-        ctx.fillRect(geo.plotLeft - 4, geo.horizonY, geo.plotW + 8, geo.height - geo.horizonY);
+        ctx.fillRect(geo.plotLeft - 4, geo.horizonY, geo.plotW + 8, Math.max(0, envBottom - geo.horizonY));
       }
       ctx.restore();
 
@@ -1010,70 +1008,45 @@ export function TariffCurveStage({
       };
 
       drawEnvelopeEdge(upperYs, 'rgba(232, 99, 67, 0.56)', 'rgba(75, 99, 191, 0.44)');
-      drawEnvelopeEdge(lowerYs, 'rgba(232, 99, 67, 0.44)', 'rgba(61, 82, 168, 0.52)');
+      drawEnvelopeEdge(lowerYs, 'rgba(232, 99, 67, 0.44)', 'rgba(61, 82, 168, 0.39)');
 
       const hoveredCode = hoveredCodeRef.current;
+      const provincePaths = Array.from({ length: 4 }, () => new Path2D());
+      for (const series of cd.series) {
+        const code = series.province.code;
+        const ys = ysByCode.get(code);
+        if (!ys || code === selectedCode || code === compareCode) {
+          continue;
+        }
+        const group = code === hoveredCode ? 3 : code === 'XZ' ? 2 : code === 'XJ' ? 1 : 0;
+        const path = provincePaths[group];
+        path.moveTo(sampleXs[0], ys[0]);
+        for (let i = 1; i < nSamples; i += 1) {
+          path.lineTo(sampleXs[i], ys[i]);
+        }
+      }
 
-      const drawProvinceCurvesClipped = (aboveHorizon: boolean): void => {
+      for (const above of [true, false]) {
         ctx.save();
         ctx.beginPath();
-        if (aboveHorizon) {
-          ctx.rect(geo.plotLeft - 4, 0, geo.plotW + 8, geo.horizonY);
-        } else {
-          ctx.rect(geo.plotLeft - 4, geo.horizonY, geo.plotW + 8, geo.height - geo.horizonY);
-        }
+        const top = above ? 0 : geo.horizonY;
+        ctx.rect(geo.plotLeft - 4, top, geo.plotW + 8, (above ? geo.horizonY : geo.height) - top);
         ctx.clip();
-
-        for (const s of cd.series) {
-          const code = s.province.code;
-          if (code === selectedCode) {
-            continue;
-          }
-          const ys = ysByCode.get(code);
-          if (!ys) {
-            continue;
-          }
-          const isTibet = code === 'XZ';
-          const isXinjiang = code === 'XJ';
-          const isSpecial = isTibet || isXinjiang;
-          const isHovered = hoveredCode === code;
-
-          ctx.beginPath();
-          for (let i = 0; i < nSamples; i += 1) {
-            if (i === 0) {
-              ctx.moveTo(sampleXs[i], ys[i]);
-            } else {
-              ctx.lineTo(sampleXs[i], ys[i]);
-            }
-          }
-
-          if (isHovered) {
-            ctx.strokeStyle = isSpecial
-              ? '#147A70'
-              : aboveHorizon
-                ? '#C84B31'
-                : '#35499C';
-            ctx.lineWidth = 2.5;
-            ctx.globalAlpha = 0.96;
-          } else if (isSpecial) {
-            ctx.strokeStyle = aboveHorizon ? '#C96A2A' : '#1B8E82';
-            ctx.lineWidth = isTibet && curMode === 'summer_jul' ? 2.1 : 1.55;
-            ctx.globalAlpha = isTibet && curMode === 'summer_jul' ? 0.92 : 0.8;
-          } else {
-            ctx.strokeStyle = aboveHorizon ? '#D85134' : '#4B63BF';
-            ctx.lineWidth = aboveHorizon ? 1.2 : 1.15;
-            ctx.globalAlpha = aboveHorizon ? 0.56 : 0.48;
-          }
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          ctx.stroke();
+        const colors = above
+          ? ['#D85134', '#BA712F', '#BD6235', '#A83824']
+          : ['#4B63BF', '#1B8E82', '#1B8E82', '#35499C'];
+        const widths = [1.05, 1.25, curMode === 'summer_jul' ? 1.9 : 1.25, 2.25];
+        const alphas = [above ? 0.48 : 0.42, 0.66, curMode === 'summer_jul' ? 0.85 : 0.66, 0.96];
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        for (let i = 0; i < provincePaths.length; i += 1) {
+          ctx.strokeStyle = colors[i];
+          ctx.lineWidth = widths[i];
+          ctx.globalAlpha = alphas[i];
+          ctx.stroke(provincePaths[i]);
         }
-        ctx.globalAlpha = 1;
         ctx.restore();
-      };
-
-      drawProvinceCurvesClipped(true);
-      drawProvinceCurvesClipped(false);
+      }
 
       if (compareCode) {
         const cmpYs = ysByCode.get(compareCode);
@@ -1134,7 +1107,7 @@ export function TariffCurveStage({
         ctx.lineCap = 'round';
         ctx.stroke();
 
-        if (!reduced && anim.revealProgress > 0.92) {
+        if (!reduced && !isDraggingRef.current && anim.revealProgress > 0.92) {
           drawPolylinePulse(
             ctx,
             sampleXs,
@@ -1145,38 +1118,13 @@ export function TariffCurveStage({
             'rgba(255, 246, 232, 0.94)',
             2.4,
           );
-          const xzYs = ysByCode.get('XZ');
-          if (xzYs && selectedCode !== 'XZ') {
-            drawPolylinePulse(
-              ctx,
-              sampleXs,
-              xzYs,
-              (anim.pulsePhase + 0.37) % 1,
-              geo.isCompact ? 30 : 48,
-              'rgba(42, 157, 143, 0.48)',
-              'rgba(220, 250, 246, 0.86)',
-              1.7,
-            );
-          }
-          const xjYs = ysByCode.get('XJ');
-          if (xjYs && selectedCode !== 'XJ') {
-            drawPolylinePulse(
-              ctx,
-              sampleXs,
-              xjYs,
-              (anim.pulsePhase + 0.68) % 1,
-              geo.isCompact ? 30 : 48,
-              'rgba(91, 115, 200, 0.44)',
-              'rgba(232, 238, 255, 0.82)',
-              1.6,
-            );
-          }
         }
       }
 
       ctx.restore();
 
-      if (compareCode && cmp) {
+      const compareYs = compareCode ? ysByCode.get(compareCode) : undefined;
+      if (cmp && selYs && compareYs) {
         ctx.save();
         const visibleCrossovers = crossovers
           .filter((cross) => cross.kwh <= cd.xMax)
@@ -1193,8 +1141,11 @@ export function TariffCurveStage({
 
         for (let idx = 0; idx < visibleCrossovers.length; idx += 1) {
           const cross = visibleCrossovers[idx];
-          const cx = xScale(cross.kwh);
-          const cy = yScale(cross.avgPrice);
+          const point = findDrawnCrossover(sampleXs, selYs, compareYs, xScale(cross.kwh));
+          if (!point) {
+            continue;
+          }
+          const { x: cx, y: cy } = point;
           const overtaker =
             cross.overtakerCode === selectedCode
               ? sel.province.province
@@ -1246,8 +1197,15 @@ export function TariffCurveStage({
                     { x: clampX(cx - tagW * 0.5), y: clampY(cy - 62) },
                   ];
 
-            const chosen =
-              candidates.find((c) => !overlapsExisting(c.x, c.y, tagW, tagH)) ?? candidates[0];
+            const chosen = candidates.find(({ x, y }) =>
+              (x >= geo.titleClearRight || y >= geo.titleClearBottom) &&
+              (caliperX < x - geo.dialOuterR || caliperX > x + tagW + geo.dialOuterR ||
+                caliperY < y - geo.dialOuterR || caliperY > y + tagH + geo.dialOuterR) &&
+              !overlapsExisting(x, y, tagW, tagH),
+            );
+            if (!chosen) {
+              continue;
+            }
             placedBoxes.push({ x: chosen.x, y: chosen.y, w: tagW, h: tagH });
 
             const anchorX = Math.max(chosen.x + 8, Math.min(chosen.x + tagW - 8, cx));
@@ -1272,33 +1230,6 @@ export function TariffCurveStage({
           }
         }
 
-        if (!geo.isCompact) {
-          const billDiff = sel.monthlyBill - cmp.monthlyBill;
-          const annualDiff = sel.annualBill - cmp.annualBill;
-          const absM = Math.abs(billDiff);
-          const absY = Math.abs(annualDiff);
-          const cmpName = formatProvinceCardName(cmp.province.province, cmp.region);
-          const selName = formatProvinceCardName(sel.province.province, sel.region);
-          const pkText =
-            absM < 0.005
-              ? `PK ${cmpName}：当前同价（¥${formatYuan(sel.monthlyBill)}/月）`
-              : `PK ${cmpName}：${selName}${billDiff > 0 ? '贵' : '省'} ¥${formatYuan(absM)}/月 · 年差 ¥${formatYuan(absY)}`;
-          ctx.font = `600 11.5px ${SANS_FONT}`;
-          const pkW = ctx.measureText(pkText).width + 20;
-          const pkH = 25;
-          const pkX = Math.max(geo.titleClearRight + 12, geo.plotRight - pkW);
-          const pkY = Math.max(20, geo.plotTop - 32);
-          drawRoundedRectPath(ctx, pkX, pkY, pkW, pkH, 12.5);
-          ctx.fillStyle = 'rgba(253, 251, 247, 0.94)';
-          ctx.fill();
-          ctx.strokeStyle = billDiff > 0 ? 'rgba(200, 75, 49, 0.42)' : 'rgba(14, 138, 125, 0.44)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.fillStyle = billDiff > 0 ? '#C84B31' : '#0E7368';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(pkText, pkX + pkW * 0.5, pkY + pkH * 0.5 + 0.5);
-        }
         ctx.restore();
       }
 
@@ -1310,28 +1241,10 @@ export function TariffCurveStage({
       ctx.lineTo(geo.plotRight, geo.horizonY);
       ctx.stroke();
 
-      const benchBadgeW = geo.isCompact ? 46 : 62;
-      const benchBadgeH = 20;
-      const benchBadgeX = Math.max(4, geo.plotLeft - benchBadgeW - (geo.isCompact ? 6 : 10));
-      const benchBadgeY = geo.horizonY - benchBadgeH * 0.5;
-      drawRoundedRectPath(ctx, benchBadgeX, benchBadgeY, benchBadgeW, benchBadgeH, 10);
-      ctx.fillStyle = '#1C1B18';
-      ctx.fill();
-      ctx.font = `600 ${geo.isCompact ? 9.5 : 10.5}px ${MONO_FONT}`;
-      ctx.fillStyle = '#FDFBF7';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`¥${anim.anchorPrice.toFixed(2)}`, benchBadgeX + benchBadgeW * 0.5, geo.horizonY + 0.5);
       ctx.restore();
 
       if (!geo.isCompact) {
-        const sortedEnd = [...cd.series].sort((a, b) => {
-          const aArr = anim.prices.get(a.province.code);
-          const bArr = anim.prices.get(b.province.code);
-          const aEnd = aArr ? aArr[aArr.length - 1] : a.endAvgPrice;
-          const bEnd = bArr ? bArr[bArr.length - 1] : b.endAvgPrice;
-          return bEnd - aEnd;
-        });
+        const sortedEnd = [...cd.series].sort((a, b) => b.endAvgPrice - a.endAvgPrice);
         const highest = sortedEnd[0];
         const lowest = sortedEnd[sortedEnd.length - 1];
         const selectedSeries =
@@ -1365,18 +1278,11 @@ export function TariffCurveStage({
           picks.map((item) => {
             const arr = anim.prices.get(item.province.code);
             const endPrice = arr ? arr[arr.length - 1] : item.endAvgPrice;
-            const delta = endPrice - anim.anchorPrice;
             const isSel = item.province.code === selectedCode;
             const isHigh = item.province.code === highest.province.code;
             const isLow = item.province.code === lowest.province.code;
-            const shortName = formatProvinceCardName(item.province.province, item.region);
-            const deltaStr =
-              Math.abs(delta) < 0.005
-                ? '0.00'
-                : `${delta > 0 ? '+' : ''}${delta.toFixed(2)}`;
-            const label = isSel
-              ? `${shortName} ¥${endPrice.toFixed(3)}/度`
-              : `${shortName} ¥${endPrice.toFixed(3)}/度 (${deltaStr})`;
+            const name = formatProvinceCardName(item.province.province, item.region);
+            const label = `${name}  ${item.endAvgPrice.toFixed(3)}`;
             return {
               provinceCode: item.province.code,
               label,
@@ -1391,10 +1297,13 @@ export function TariffCurveStage({
           22,
         );
 
-        const nearRightEdge = caliperX > geo.plotRight - 72;
-        const baseCalloutX = geo.plotRight + (nearRightEdge ? 38 : 22);
-
+        const textX = geo.plotRight + geo.dialOuterR + 12;
         ctx.save();
+        ctx.font = `500 12px ${SANS_FONT}`;
+        ctx.fillStyle = '#676157';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${cd.xMax} 度时 · 元/度`, textX, geo.plotTop - 15, geo.width - textX - 8);
         for (const item of callouts) {
           const fill =
             item.tone === 'selected'
@@ -1406,10 +1315,6 @@ export function TariffCurveStage({
                   : item.avgPrice >= anim.anchorPrice
                     ? '#A84830'
                     : '#3E53A6';
-          const avoidKnob =
-            nearRightEdge && Math.abs(item.y - geo.horizonY) < geo.dialOuterR + 14;
-          const textX = avoidKnob ? Math.min(geo.width - 170, baseCalloutX + 12) : baseCalloutX;
-
           ctx.beginPath();
           ctx.strokeStyle = fill;
           ctx.globalAlpha = 0.38;
@@ -1423,7 +1328,7 @@ export function TariffCurveStage({
           ctx.fillStyle = fill;
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText(item.label, textX, item.y);
+          ctx.fillText(item.label, textX, item.y, geo.width - textX - (geo.isWideDesktop ? 52 : 8));
         }
         ctx.restore();
       }
@@ -1449,8 +1354,8 @@ export function TariffCurveStage({
 
       const haloRadius = geo.haloR * (0.94 + breathe * 0.14);
       const upperHalo = ctx.createRadialGradient(0, -4, 4, 0, -4, haloRadius);
-      upperHalo.addColorStop(0, 'rgba(245, 158, 66, 0.24)');
-      upperHalo.addColorStop(0.55, 'rgba(232, 99, 67, 0.12)');
+      upperHalo.addColorStop(0, 'rgba(255, 181, 77, 0.46)');
+      upperHalo.addColorStop(0.53, 'rgba(232, 99, 67, 0.21)');
       upperHalo.addColorStop(1, 'rgba(232, 99, 67, 0)');
       ctx.save();
       ctx.beginPath();
@@ -1463,8 +1368,8 @@ export function TariffCurveStage({
       ctx.restore();
 
       const lowerHalo = ctx.createRadialGradient(0, 4, 4, 0, 4, haloRadius);
-      lowerHalo.addColorStop(0, 'rgba(92, 115, 204, 0.24)');
-      lowerHalo.addColorStop(0.55, 'rgba(42, 157, 143, 0.11)');
+      lowerHalo.addColorStop(0, 'rgba(82, 105, 179, 0.36)');
+      lowerHalo.addColorStop(0.55, 'rgba(62, 89, 161, 0.16)');
       lowerHalo.addColorStop(1, 'rgba(61, 82, 168, 0)');
       ctx.save();
       ctx.beginPath();
@@ -1514,12 +1419,16 @@ export function TariffCurveStage({
       ctx.restore();
 
       ctx.save();
-      ctx.shadowColor = 'rgba(24, 23, 20, 0.18)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 3;
+      ctx.shadowColor = 'rgba(55, 35, 23, 0.34)';
+      ctx.shadowBlur = geo.isCompact ? 8 : 13;
+      ctx.shadowOffsetY = 4;
       ctx.beginPath();
       ctx.arc(0, 0, geo.knobR, 0, Math.PI * 2);
-      ctx.fillStyle = '#FFFFFF';
+      const face = ctx.createLinearGradient(-geo.knobR, -geo.knobR, geo.knobR, geo.knobR);
+      face.addColorStop(0, '#FFFFFF');
+      face.addColorStop(0.52, '#FCF8EF');
+      face.addColorStop(1, '#DFCDB6');
+      ctx.fillStyle = face;
       ctx.fill();
       ctx.restore();
 
@@ -1531,8 +1440,8 @@ export function TariffCurveStage({
 
       ctx.beginPath();
       ctx.arc(0, 0, geo.knobR - 3.6, 0, Math.PI * 2);
-      ctx.strokeStyle = isDraggingRef.current ? '#F2A088' : '#E4DFD4';
-      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = isDraggingRef.current ? '#F2A088' : '#FFFFFF';
+      ctx.lineWidth = 1.1;
       ctx.stroke();
 
       ctx.beginPath();
@@ -1544,93 +1453,7 @@ export function TariffCurveStage({
       ctx.fillStyle = isDraggingRef.current ? '#C84B31' : '#181714';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('‹ ›', 0, 0.5);
-      ctx.restore();
-
-      const pillText = `${formatKwh(kwh)} 度/月`;
-      ctx.save();
-      ctx.font = `600 ${geo.isCompact ? 10.5 : 11.5}px ${MONO_FONT}`;
-      const pillTextW = ctx.measureText(pillText).width;
-      const pillW = Math.max(96, Math.ceil(pillTextW + 34));
-      const pillH = geo.isCompact ? 24 : 27;
-      const pillOffset = geo.isCompact ? 34 : 48;
-      const pillBelowY = caliperY + pillOffset;
-      const pillAboveY = caliperY - pillOffset;
-      const shouldFlipAbove = pillBelowY + pillH * 0.5 > geo.plotBottom - 8;
-      const pillY = shouldFlipAbove
-        ? Math.max(geo.plotTop + pillH * 0.5 + 4, pillAboveY)
-        : pillBelowY;
-      const pillCenterX = Math.max(
-        geo.plotLeft + pillW * 0.5,
-        Math.min(geo.plotRight - pillW * 0.5, caliperX),
-      );
-
-      ctx.save();
-      ctx.shadowColor = 'rgba(24, 23, 20, 0.13)';
-      ctx.shadowBlur = 9;
-      ctx.shadowOffsetY = 2;
-      drawRoundedRectPath(
-        ctx,
-        pillCenterX - pillW * 0.5,
-        pillY - pillH * 0.5,
-        pillW,
-        pillH,
-        pillH * 0.5,
-      );
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fill();
-      ctx.restore();
-
-      drawRoundedRectPath(
-        ctx,
-        pillCenterX - pillW * 0.5,
-        pillY - pillH * 0.5,
-        pillW,
-        pillH,
-        pillH * 0.5,
-      );
-      ctx.strokeStyle = '#D4CEC2';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(pillCenterX - pillW * 0.5 + 12, pillY, 2.7, 0, Math.PI * 2);
-      ctx.fillStyle = '#C84B31';
-      ctx.fill();
-
-      ctx.fillStyle = '#181714';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(pillText, pillCenterX + 4, pillY + 0.5);
-
-      if (!geo.isCompact && !shouldFlipAbove && pillY + pillH * 0.5 + 22 < geo.plotBottom - 2) {
-        const microLabel = '左右拖动电表游标 · 停在你家的月用电量';
-        ctx.font = `400 10.5px ${SANS_FONT}`;
-        const labelW = ctx.measureText(microLabel).width;
-        const captionW = labelW + 14;
-        const captionH = 17;
-        const captionX = Math.max(
-          geo.plotLeft + captionW * 0.5,
-          Math.min(geo.plotRight - captionW * 0.5, pillCenterX),
-        );
-        const captionY = pillY + pillH * 0.5 + 15;
-        drawRoundedRectPath(
-          ctx,
-          captionX - captionW * 0.5,
-          captionY - captionH * 0.5,
-          captionW,
-          captionH,
-          8.5,
-        );
-        ctx.fillStyle = 'rgba(247, 245, 240, 0.88)';
-        ctx.fill();
-        ctx.fillStyle = isDraggingRef.current
-          ? 'rgba(118, 113, 102, 0.48)'
-          : 'rgba(96, 91, 82, 0.86)';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(microLabel, captionX, captionY + 0.5);
-      }
+      ctx.fillText('‹ ›', anim.nudgeOffset, 0.5);
       ctx.restore();
 
       anim.frameCount += 1;
@@ -1640,6 +1463,8 @@ export function TariffCurveStage({
       canvas.dataset.anchorPrice = anim.anchorPrice.toFixed(4);
       canvas.dataset.horizonY = String(geo.horizonY);
       canvas.dataset.caliperX = caliperX.toFixed(1);
+      canvas.dataset.plotWidth = String(geo.plotW);
+      canvas.dataset.plotLeft = String(geo.plotLeft);
       canvas.dataset.pxPerYuan = pxPerYuan.toFixed(1);
       canvas.dataset.selectedCode = selectedCode;
       canvas.dataset.compareCode = compareCode ?? '';
@@ -1647,7 +1472,9 @@ export function TariffCurveStage({
     };
 
     renderOnceRef.current = () => {
-      stepAndDraw(performance.now(), 0);
+      if (inViewport && !document.hidden) {
+        stepAndDraw(performance.now(), 0);
+      }
     };
 
     const tick = (now: number): void => {
@@ -1687,7 +1514,9 @@ export function TariffCurveStage({
     const handleVisibility = (): void => {
       if (document.hidden) {
         stopLoop();
-      } else if (!reduced && inViewport) {
+      } else if (reduced) {
+        renderOnceRef.current?.();
+      } else {
         startLoop();
       }
     };
@@ -1696,7 +1525,9 @@ export function TariffCurveStage({
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver((entries) => {
             inViewport = entries.some((entry) => entry.isIntersecting);
-            if (inViewport && !document.hidden && !reduced) {
+            if (inViewport && reduced) {
+              renderOnceRef.current?.();
+            } else if (inViewport && !document.hidden) {
               startLoop();
             } else {
               stopLoop();
@@ -1713,9 +1544,9 @@ export function TariffCurveStage({
       reduced = prefersReducedMotion();
       if (reduced) {
         animRef.current.nudgeState = 'skipped';
-        animRef.current.nudgeOffsetKwh = 0;
+        animRef.current.nudgeOffset = 0;
         stopLoop();
-        stepAndDraw(performance.now(), 0);
+        renderOnceRef.current?.();
       } else if (inViewport) {
         startLoop();
       }
@@ -1750,17 +1581,9 @@ export function TariffCurveStage({
     onDraggingChange?.(next);
   };
 
-  const clientXToKwh = (clientX: number, lockedXMax: number): number => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return monthlyKwh;
-    }
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0) {
-      return monthlyKwh;
-    }
-    const localX = ((clientX - rect.left) / rect.width) * geometry.width;
-    const ratio = Math.max(0, Math.min(1, (localX - geometry.plotLeft) / geometry.plotW));
+  const clientXToKwh = (clientX: number): number => {
+    const { plotClientLeft, plotClientWidth, lockedXMax } = dragStateRef.current;
+    const ratio = Math.max(0, Math.min(1, (clientX - plotClientLeft) / plotClientWidth));
     const step = lockedXMax > DEFAULT_X_MAX ? 10 : 5;
     const raw = Math.round((ratio * lockedXMax) / step) * step;
     return Math.max(0, Math.min(lockedXMax, raw));
@@ -1836,11 +1659,11 @@ export function TariffCurveStage({
     const caliperX =
       geometry.plotLeft +
       (Math.max(0, Math.min(curveData.xMax, monthlyKwh)) / curveData.xMax) * geometry.plotW;
-    return Math.hypot(localX - caliperX, localY - geometry.horizonY) <= geometry.knobR + 7;
+    return Math.hypot(localX - caliperX, localY - geometry.horizonY) <= geometry.dialOuterR + 4;
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
-    if (event.button !== 0 && event.pointerType === 'mouse') {
+    if (!event.isPrimary || dragStateRef.current.active || (event.button !== 0 && event.pointerType === 'mouse')) {
       return;
     }
     const startedOnKnob = isPointOnCaliperKnob(event.clientX, event.clientY);
@@ -1848,8 +1671,14 @@ export function TariffCurveStage({
       ? null
       : findNearestSeries(event.clientX, event.clientY, isCompact ? 16 : 14);
     const clickedCurveCode = hit ? hit.series.province.code : null;
-    const lockedXMax = computeCurveXMax(monthlyKwh);
+    const lockedXMax = curveData.xMax;
     const isMouse = event.pointerType === 'mouse';
+    const rect = event.currentTarget.getBoundingClientRect();
+    const clientScale = rect.width / geometry.width;
+    const plotClientLeft = rect.left + geometry.plotLeft * clientScale;
+    const plotClientWidth = geometry.plotW * clientScale;
+    const caliperX = plotClientLeft + (monthlyKwh / lockedXMax) * plotClientWidth;
+    const grabOffset = startedOnKnob ? event.clientX - caliperX : 0;
 
     dragStateRef.current = {
       active: true,
@@ -1857,6 +1686,9 @@ export function TariffCurveStage({
       pointerType: event.pointerType,
       startX: event.clientX,
       startY: event.clientY,
+      plotClientLeft,
+      plotClientWidth,
+      grabOffset,
       moved: false,
       captured: isMouse,
       lockedXMax,
@@ -1866,11 +1698,7 @@ export function TariffCurveStage({
     setHoverInfo(null);
     hoveredCodeRef.current = null;
     if (isMouse) {
-      setDraggingState(true);
       event.currentTarget.setPointerCapture(event.pointerId);
-      if (!clickedCurveCode && !startedOnKnob) {
-        onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
-      }
     }
   };
 
@@ -1879,8 +1707,7 @@ export function TariffCurveStage({
     if (!drag.active || drag.pointerId !== event.pointerId) {
       if (!isCompact && event.pointerType === 'mouse') {
         const canvas = canvasRef.current;
-        const container = containerRef.current;
-        if (!canvas || !container) {
+        if (!canvas) {
           return;
         }
         const rect = canvas.getBoundingClientRect();
@@ -1892,7 +1719,7 @@ export function TariffCurveStage({
         const caliperX =
           geometry.plotLeft +
           (Math.max(0, Math.min(curveData.xMax, monthlyKwh)) / curveData.xMax) * geometry.plotW;
-        const nearKnob = Math.hypot(lx - caliperX, ly - geometry.horizonY) <= 38;
+        const nearKnob = Math.hypot(lx - caliperX, ly - geometry.horizonY) <= geometry.dialOuterR + 4;
         isNearCaliperRef.current = nearKnob;
 
         if (nearKnob) {
@@ -1911,43 +1738,41 @@ export function TariffCurveStage({
         hoveredCodeRef.current = hit.series.province.code;
         const snappedKwh = Math.round(hit.kwh / 5) * 5;
         const res = calcProvinceBill(hit.series.province, snappedKwh, mode, hit.series.region.id);
-        const containerRect = container.getBoundingClientRect();
+        const atSameUsage = calcProvinceBill(selectedResult.province, snappedKwh, mode, selectedResult.region.id);
         setHoverInfo({
-          code: hit.series.province.code,
           name: formatProvinceWithRegion(hit.series.province.province, hit.series.region),
           kwh: snappedKwh,
           avgPrice: res.avgPrice,
-          deltaPrice: res.avgPrice - animRef.current.anchorPrice,
-          monthlyBill: res.monthlyBill,
-          x: Math.max(108, Math.min(containerRect.width - 130, event.clientX - containerRect.left)),
-          y: Math.max(48, event.clientY - containerRect.top - 14),
+          deltaPrice: res.avgPrice - atSameUsage.avgPrice,
+          x: Math.max(180, Math.min(rect.width - 180, event.clientX - rect.left)),
+          y: Math.max(72, event.clientY - rect.top - 14),
         });
       }
       return;
     }
 
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
+    const dx = Math.abs(event.clientX - drag.startX);
+    const dy = Math.abs(event.clientY - drag.startY);
     if (!drag.moved) {
-      if (drag.pointerType !== 'mouse') {
-        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
-          drag.active = false;
-          drag.curveCode = null;
-          setDraggingState(false);
-          return;
-        }
-        if (Math.abs(dx) > 5 && Math.abs(dx) >= Math.abs(dy)) {
-          drag.moved = true;
-          drag.captured = true;
-          setDraggingState(true);
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }
-      } else if (Math.abs(dx) >= 4) {
-        drag.moved = true;
+      if (dy > 8 && dy > dx) {
+        handlePointerCancel(event);
+        return;
+      }
+      if (dx < (drag.pointerType === 'mouse' ? 5 : 7) || dx < dy) {
+        return;
+      }
+      drag.moved = true;
+      if (!drag.captured) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.captured = true;
       }
     }
-    if (drag.moved) {
-      onChangeKwh(clientXToKwh(event.clientX, drag.lockedXMax));
+    const next = clientXToKwh(event.clientX - drag.grabOffset);
+    if (next !== monthlyKwh) {
+      if (!isDraggingRef.current) {
+        setDraggingState(true);
+      }
+      onChangeKwh(next);
     }
   };
 
@@ -1962,7 +1787,9 @@ export function TariffCurveStage({
     drag.captured = false;
     drag.curveCode = null;
     drag.startedOnKnob = false;
-    setDraggingState(false);
+    if (isDraggingRef.current) {
+      setDraggingState(false);
+    }
     if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
       event.currentTarget.releasePointerCapture(pointerId);
     }
@@ -1973,16 +1800,11 @@ export function TariffCurveStage({
     if (!drag.active || drag.pointerId !== event.pointerId) {
       return;
     }
-    const { moved, captured, pointerId, curveCode, lockedXMax, startedOnKnob } = drag;
-    drag.active = false;
-    drag.moved = false;
-    drag.captured = false;
-    drag.curveCode = null;
-    drag.startedOnKnob = false;
-    setDraggingState(false);
-    if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
-      event.currentTarget.releasePointerCapture(pointerId);
+    const { moved, curveCode, startedOnKnob, grabOffset } = drag;
+    if (moved && isDraggingRef.current) {
+      onChangeKwh(clientXToKwh(event.clientX - grabOffset));
     }
+    handlePointerCancel(event);
     if (!moved) {
       if (startedOnKnob) {
         return;
@@ -1990,7 +1812,7 @@ export function TariffCurveStage({
       if (curveCode) {
         onSelectProvince(curveCode);
       } else {
-        onChangeKwh(clientXToKwh(event.clientX, lockedXMax));
+        onChangeKwh(clientXToKwh(event.clientX));
       }
     }
   };
@@ -2012,38 +1834,61 @@ export function TariffCurveStage({
     }
   };
 
+  const selectedName = formatProvinceWithRegion(selectedResult.province.province, selectedResult.region);
+  const priceLabel = monthlyKwh === 0 ? '首档参考价' : '当前折合均价';
+  const price = selectedResult.avgPrice.toFixed(3);
+  const compareName = compareResult && formatProvinceWithRegion(compareResult.province.province, compareResult.region);
+  const monthDiff = compareResult ? selectedResult.monthlyBill - compareResult.monthlyBill : 0;
+  const selectedEndPrice = curveData.series.find((series) => series.province.code === selectedResult.province.code)?.endAvgPrice;
+
   return (
     <div className="curve-stage-wrap" ref={containerRef}>
-      {isCompact && (
-        <div className="curve-mobile-legend">
-          <span className="curve-mobile-legend-item">
-            <i className="curve-legend-line curve-legend-line-ink" />
-            {formatProvinceCardName(selectedResult.province.province, selectedResult.region)}{' '}
-            <strong className="tnum">¥{selectedResult.avgPrice.toFixed(3)}/度</strong>
+      <div className="curve-current-reading" data-testid="curve-current-reading">
+        <div className="curve-current-main">
+          <span className="curve-current-context">{getModeLabel(mode)} · 月用电量</span>
+          <span className="curve-current-caption">{priceLabel}</span>
+          <span className="curve-current-usage">
+            <strong className="tnum">{formatKwh(monthlyKwh)}</strong> 度
+            <span className="curve-current-province">{selectedName}</span>
           </span>
-          <span className="curve-mobile-legend-range tnum">0° – {curveData.xMax}°</span>
+          <span className="curve-current-price">
+            <strong className="tnum">{price}</strong> 元/度
+          </span>
         </div>
-      )}
+        {compareResult && (
+          <div className="curve-current-compare" data-testid="curve-current-compare">
+            <span>{compareName} <span className="tnum">{compareResult.avgPrice.toFixed(3)}</span> 元/度</span>
+            <span>
+              {Math.abs(monthDiff) < 0.005
+                ? '同量月费相同'
+                : `所选省月费${monthDiff > 0 ? '多' : '少'} ${formatYuan(Math.abs(monthDiff))} 元`}
+            </span>
+          </div>
+        )}
+      </div>
 
       <div className="curve-canvas-shell">
         <canvas
           ref={canvasRef}
           className={`curve-canvas${isDragging ? ' curve-canvas-dragging' : ''}${hoverInfo ? ' curve-canvas-hovering' : ''}`}
-          style={{ width: `${geometry.width}px`, height: `${geometry.height}px` }}
+          style={{ height: `${geometry.height}px` }}
           role="slider"
           tabIndex={0}
           aria-label="31 省电价折线游标，拖动或按方向键调整月用电量"
           aria-valuemin={0}
           aria-valuemax={curveData.xMax}
           aria-valuenow={monthlyKwh}
-          aria-valuetext={`每月 ${formatKwh(monthlyKwh)} 度`}
+          aria-valuetext={`${selectedName}每月 ${formatKwh(monthlyKwh)} 度，${priceLabel} ${price} 元/度`}
+          aria-describedby="curve-stage-hint"
           data-testid="tariff-curve-canvas"
           data-selected-code={selectedResult.province.code}
           data-compare-code={compareResult?.province.code ?? ''}
+          data-selected-end-price={selectedEndPrice?.toFixed(3)}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handlePointerCancel}
           onKeyDown={handleKeyDown}
           onPointerLeave={() => {
             hoveredCodeRef.current = null;
@@ -2059,10 +1904,10 @@ export function TariffCurveStage({
             style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}
           >
             <strong>
-              {hoverInfo.name} · <span className="tnum">{hoverInfo.kwh}°</span>
+              {hoverInfo.name} · <span className="tnum">{hoverInfo.kwh} 度</span>
             </strong>
             <span className="tnum">
-              {formatPrice(hoverInfo.avgPrice)} 元/度 ·{' '}
+              {formatPrice(hoverInfo.avgPrice)} 元/度 · 同量较{selectedResult.province.province}{' '}
               <em
                 className={
                   hoverInfo.deltaPrice > 1e-4
@@ -2076,18 +1921,15 @@ export function TariffCurveStage({
                   ? `+${hoverInfo.deltaPrice.toFixed(3)}`
                   : hoverInfo.deltaPrice < -1e-4
                     ? hoverInfo.deltaPrice.toFixed(3)
-                    : '0.000'}{' '}
-                相对基准
+                    : '0.000'} 元/度
               </em>
             </span>
           </div>
         )}
       </div>
 
-      <p className="curve-stage-hint">
-        {isCompact
-          ? '左右拖动电表游标看 31 省随基准起伏 · 点击折线切换省份'
-          : '水平黑线锁定当前省单价基准 · 高于基准暖金珊瑚、低于基准清澈钴蓝 · 点击任意折线切换省份'}
+      <p className="curve-stage-hint" id="curve-stage-hint">
+        左右拖电表调月用电量，点折线切省。暖线高于水平基准，冷线低于基准。
       </p>
     </div>
   );
