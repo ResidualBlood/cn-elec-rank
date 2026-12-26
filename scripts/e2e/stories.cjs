@@ -181,7 +181,7 @@ async function checkPreview(browser, base, viewport) {
   for (const label of ['上海', '潮汕', '西藏', '青海', '上海']) {
     await previewChange(page, label);
     await page.waitForTimeout(680);
-    const id = (await link.getAttribute('href')).slice(1);
+    const id = new URL(await link.getAttribute('href'), page.url()).hash.slice(1);
     const text = await link.innerText();
     const needle = await preview.locator('.story-preview-needle').evaluate(el => {
       const style = getComputedStyle(el);

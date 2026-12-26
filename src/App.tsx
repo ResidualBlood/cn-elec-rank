@@ -134,6 +134,7 @@ export function App() {
   const toastTimerRef = useRef<number | null>(null);
   const urlSyncTimerRef = useRef<number | null>(null);
   const storyBillPendingRef = useRef(false);
+  const previewAnchorRef = useRef<StoryOrigin['chapter'] | null>(null);
   const skipNextUrlSyncRef = useRef<boolean>(false);
   const lastSyncedSearchRef = useRef<string>(
     typeof window !== 'undefined' ? window.location.search : '',
@@ -347,6 +348,14 @@ export function App() {
   }, [urlStatePayload]);
 
   useLayoutEffect(() => {
+    const chapter = previewAnchorRef.current;
+    if (chapter) {
+      previewAnchorRef.current = null;
+      return positionShareAnchor(chapter, prefersReducedMotion() ? 'instant' : 'smooth');
+    }
+  }, [previewOrigin]);
+
+  useLayoutEffect(() => {
     if (!storyReturn) {
       return;
     }
@@ -367,9 +376,12 @@ export function App() {
     const handlePopState = (event: PopStateEvent): void => {
       const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as {
         storyReturn?: StoryReturn;
+        previewOrigin?: StoryOrigin;
       };
+      previewAnchorRef.current = null;
       setShareCard(null);
       setStoryReturn(restoredStory ?? null);
+      setPreviewOrigin(entryState.previewOrigin ?? null);
       if (restoredStory) {
         window.history.replaceState(entryState, '');
         setHasDraggedCurve(restoredStory.explored);
@@ -523,8 +535,29 @@ export function App() {
 
   const handleOpenStoryPreview = useCallback((origin: StoryOrigin): void => {
     curveIntro.stop();
+    const { pathname, search, hash } = window.location;
+    const query = serializeUrlState(urlStatePayload, provinces);
+    const chapterHash = `#${origin.chapter}`;
+    if (urlSyncTimerRef.current !== null) {
+      window.clearTimeout(urlSyncTimerRef.current);
+      urlSyncTimerRef.current = null;
+    }
+    if (hash === chapterHash) {
+      window.history.replaceState(
+        { ...window.history.state, storyReturn: null, previewOrigin: origin },
+        '', `${pathname}${query}${chapterHash}`,
+      );
+    } else {
+      if (query !== search) {
+        window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
+      }
+      window.history.pushState({ previewOrigin: origin }, '', `${pathname}${query}${chapterHash}`);
+    }
+    lastSyncedSearchRef.current = query;
+    previewAnchorRef.current = origin.chapter;
+    setStoryReturn(null);
     setPreviewOrigin({ ...origin });
-  }, [curveIntro]);
+  }, [curveIntro, provinces, urlStatePayload]);
 
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
@@ -760,7 +793,7 @@ export function App() {
               </div>
 
               <div className="hero-controls-right">
-                <StoryPreview data={storyData} onOpen={handleOpenStoryPreview} />
+                <StoryPreview data={storyData} provinces={provinces} onOpen={handleOpenStoryPreview} />
 
                 <div className="hero-mode-ref-row">
                   <div className="season-pill-track" role="tablist" aria-label="季节口径">
@@ -840,7 +873,7 @@ export function App() {
         <StoryChapters
           provinces={provinces}
           data={storyData}
-          returnOrigin={previewOrigin ?? storyReturn?.origin ?? null}
+          returnOrigin={storyReturn?.origin ?? previewOrigin}
           onViewBill={handleStoryViewBill}
           onShare={setShareCard}
         />

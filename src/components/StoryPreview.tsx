@@ -2,7 +2,9 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { formatKwh, getModeLabel } from '../lib/format';
 import type { buildStoryData } from '../lib/story-charts';
 import { buildStoryPreviews } from '../lib/story-scenes';
-import type { StoryOrigin } from '../lib/story-state';
+import { storyScenarioState, type StoryOrigin } from '../lib/story-state';
+import type { ProvinceTariff } from '../lib/tariff-calc';
+import { buildShareUrl } from '../lib/url-state';
 import './story-preview.css';
 
 const PREVIEW_FIRST_MS = 8250;
@@ -12,10 +14,11 @@ const PREVIEW_TICKS = [0, 200, 400, PREVIEW_AXIS_KWH];
 
 interface StoryPreviewProps {
   data: ReturnType<typeof buildStoryData>;
+  provinces: readonly ProvinceTariff[];
   onOpen: (origin: StoryOrigin) => void;
 }
 
-export const StoryPreview = memo(function StoryPreview({ data, onOpen }: StoryPreviewProps) {
+export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen }: StoryPreviewProps) {
   const entries = useMemo(() => buildStoryPreviews(data), [data]);
   const rail = useRef<HTMLElement>(null);
   const interacting = useRef({ hover: false, focus: false, press: false });
@@ -27,6 +30,7 @@ export const StoryPreview = memo(function StoryPreview({ data, onOpen }: StoryPr
   const [hidden, setHidden] = useState(() => document.hidden);
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const active = entries[index];
+  const activeUrl = `${buildShareUrl(storyScenarioState(active.target), provinces)}#${active.origin.chapter}`;
   const needlePosition = `${active.target.kwh / PREVIEW_AXIS_KWH * 100}%`;
   const finished = steps >= entries.length;
   const playing = !paused && !finished;
@@ -98,9 +102,10 @@ export const StoryPreview = memo(function StoryPreview({ data, onOpen }: StoryPr
     >
       <a
         className="story-preview-link"
-        href={`#${active.origin.chapter}`}
+        href={activeUrl}
         onClick={(event) => {
           if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+            event.preventDefault();
             onOpen(active.origin);
           }
         }}

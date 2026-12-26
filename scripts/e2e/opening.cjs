@@ -282,7 +282,7 @@ async function previewTakeover(browser, base) {
   const link = page.locator('.story-preview a');
   const bounds = await link.boundingBox();
   assert.ok(bounds.y + bounds.height <= mobile.height, JSON.stringify(bounds));
-  const chapter = await link.getAttribute('href');
+  const chapter = new URL(await link.getAttribute('href'), page.url()).hash;
   const startScroll = await page.evaluate(() => scrollY);
   assert.ok(startScroll <= 4);
   await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
