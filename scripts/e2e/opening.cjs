@@ -283,7 +283,9 @@ async function previewTakeover(browser, base) {
   const bounds = await link.boundingBox();
   assert.ok(bounds.y + bounds.height <= mobile.height, JSON.stringify(bounds));
   const chapter = await link.getAttribute('href');
-  await link.tap();
+  const startScroll = await page.evaluate(() => scrollY);
+  assert.ok(startScroll <= 4);
+  await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.waitForURL('**' + chapter);
   await page.locator(chapter).getByTestId('story-detail').waitFor();
   assert.equal(new URL(page.url()).search, '');
@@ -302,8 +304,8 @@ async function previewTakeover(browser, base) {
   await page.locator(chapter).getByTestId('story-detail').waitFor();
   await page.goBack();
   await page.waitForURL(base);
+  await page.waitForFunction(start => Math.abs(scrollY - start) <= 4, startScroll);
   await actual(page, 300, 'JS');
-  assert.ok(await page.evaluate(() => scrollY <= 4));
   await page.goForward();
   await page.waitForURL('**' + chapter);
   await actual(page, 300, 'JS', { drawn: false });
