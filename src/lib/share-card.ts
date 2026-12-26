@@ -15,7 +15,7 @@ import {
   getTierColor,
 } from './format';
 import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
-import type { ShareImage } from './share-image';
+import { traceAveragePriceCurve, type ShareImage } from './share-image';
 import type {
   CalculationMode,
   DynamicInsight,
@@ -576,16 +576,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     const isXinjiang = seriesItem.province.code === 'XJ';
     const isSpecial = isTibet || isXinjiang;
     const isAbove = avgNow > selected.avgPrice + 1e-9;
-    ctx.beginPath();
-    seriesItem.points.forEach((pt, idx) => {
-      const px = cxScale(pt.kwh);
-      const py = cyScale(pt.avgPrice);
-      if (idx === 0) {
-        ctx.moveTo(px, py);
-      } else {
-        ctx.lineTo(px, py);
-      }
-    });
+    traceAveragePriceCurve(ctx, seriesItem.points, cxScale, cyScale);
     ctx.strokeStyle = isSpecial
       ? 'rgba(27, 142, 130, 0.84)'
       : isAbove
@@ -596,16 +587,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
     ctx.stroke();
   });
 
-  ctx.beginPath();
-  selectedSeries.points.forEach((pt, idx) => {
-    const px = cxScale(pt.kwh);
-    const py = cyScale(pt.avgPrice);
-    if (idx === 0) {
-      ctx.moveTo(px, py);
-    } else {
-      ctx.lineTo(px, py);
-    }
-  });
+  traceAveragePriceCurve(ctx, selectedSeries.points, cxScale, cyScale);
   ctx.strokeStyle = '#181714';
   ctx.lineWidth = 3.4;
   ctx.lineJoin = 'round';

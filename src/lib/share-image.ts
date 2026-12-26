@@ -1,4 +1,5 @@
 import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
+import type { CurvePoint } from './curve-data';
 
 export interface ShareImage {
   title: string;
@@ -10,6 +11,19 @@ export interface ShareImage {
   summary: string;
   fontText: string;
   render: () => HTMLCanvasElement;
+}
+
+export function traceAveragePriceCurve(
+  ctx: CanvasRenderingContext2D,
+  points: readonly CurvePoint[],
+  x: (kwh: number) => number,
+  y: (price: number) => number,
+): void {
+  ctx.beginPath();
+  points.forEach(({ kwh, avgPrice }, index) => {
+    if (index === 0) ctx.moveTo(x(kwh), y(avgPrice));
+    else ctx.lineTo(x(kwh), y(avgPrice));
+  });
 }
 
 export async function copyShareText(text: string): Promise<boolean> {

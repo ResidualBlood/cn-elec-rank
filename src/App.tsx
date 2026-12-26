@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AmbientPaperBackdrop } from './components/AmbientPaperBackdrop';
 import { ChapterRuler } from './components/ChapterRuler';
+import { CurveShareCaption } from './components/CurveShareCaption';
 import { EditorialStatement } from './components/EditorialStatement';
 import { MethodologySection } from './components/MethodologySection';
 import { HeroKwhPresets, HeroLiveSentence, OpeningCurve } from './components/OpeningCurve';
@@ -13,6 +14,7 @@ import { StoryPreview } from './components/StoryPreview';
 import { StoryReader } from './components/StoryReader';
 import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { canPlayCurveIntro, createCurveIntro } from './lib/curve-intro';
+import { createCurveShareImage } from './lib/curve-share-card';
 import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
@@ -522,6 +524,12 @@ export function App() {
     }));
   };
 
+  const handleOpenCurveShare = (): void => {
+    curveIntro.stop();
+    const monthlyKwh = settleKwhTween() ?? targetKwhRef.current;
+    setShareCard(createCurveShareImage(provinces, { ...urlStatePayload, monthlyKwh }));
+  };
+
   function openProvincePicker(kind: 'select' | 'compare', trigger: HTMLButtonElement): void {
     recordPickerTrigger(trigger);
     curveIntro.stop();
@@ -811,7 +819,9 @@ export function App() {
           <div className="hero-controls-shell">
             <div className="hero-controls-strip">
               <div className="hero-controls-left">
-                <HeroLiveSentence intro={curveIntro} ranked={ranked} selected={selectedResult} monthlyKwh={monthlyKwh} />
+                <CurveShareCaption onShare={handleOpenCurveShare}>
+                  <HeroLiveSentence intro={curveIntro} ranked={ranked} selected={selectedResult} monthlyKwh={monthlyKwh} />
+                </CurveShareCaption>
 
                 <div className="hero-province-bar">
                   <button

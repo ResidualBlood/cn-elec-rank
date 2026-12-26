@@ -11,6 +11,7 @@ const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
 const drawer = require('./drawer.cjs');
 const { verifyRuler, verifyRulerHistory } = require('./chapter-navigation.cjs');
+const { verifyCurveShareBounds, verifyCurveShareConfirmed, verifyCurveShareDesktop, verifyCurveShareLong } = require('./curve-sharing.cjs');
 const { checkNativeVisibility } = require('./visibility.cjs');
 
 const { values: options } = parseArgs({ options: {
@@ -72,6 +73,10 @@ const openingTests = {
   'pending font request': check(opening.weakFonts),
 };
 const shareTests = {
+  'curve sharing desktop': check(verifyCurveShareDesktop),
+  'curve sharing confirmed inputs': check(verifyCurveShareConfirmed),
+  'curve sharing touch and regions': check(verifyCurveShareLong),
+  'curve sharing boundaries': check(verifyCurveShareBounds),
   'desktop sharing': check(stories.checkShare, desktop),
   'phone sharing': check(stories.checkShare, phone),
   'sharing fallback': check(stories.checkFallback),

@@ -1,0 +1,29 @@
+.hero-stage-section {
+  scroll-margin-top: 56px;
+}
+
+.curve-share-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: clamp(8px, 1.4vw, 20px);
+}
+
+.curve-share-trigger {
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: var(--hairline-strong);
+  text-underline-offset: 4px;
+}
+
+.curve-share-trigger:hover,
+.curve-share-trigger:focus-visible {
+  color: var(--vermilion);
+  text-decoration-color: currentColor;
+}
