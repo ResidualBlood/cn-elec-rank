@@ -37,6 +37,7 @@ const storyTests = {
   'story history entries': check(stories.checkStoryHistory),
   'modified story link': check(stories.checkModifiedStoryLink),
   'updated story selection': check(stories.checkUpdatedStorySelection),
+  'story entry defaults': check(stories.checkStoryEntryDefaults),
   'desktop previews': check(stories.checkPreview, desktop),
   'phone previews': check(stories.checkPreview, phone),
   'preview pauses': check(stories.checkPreviewPauses),

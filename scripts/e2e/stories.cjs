@@ -178,12 +178,39 @@ async function checkUpdatedStorySelection(browser, base) {
   await modal.getByRole('button', { name: '关闭分享卡片弹窗' }).click();
   await page.reload();
   await detail.getByText('400 度时，青海反超北京').waitFor();
+  await chapter.getByTestId('story-jump-sh-400').click();
+  await ranking.click();
+  await page.waitForURL('**#ranking');
+  await page.goBack();
+  await page.waitForURL('**p=JS&k=310#story-reversal');
+  await detail.getByText('400 度时，上海退至第 7').waitFor();
   await detail.getByRole('button', { name: '收起本段说明' }).click();
   await ranking.click();
   await page.waitForURL('**#ranking');
   await page.goBack();
   await page.waitForURL('**p=JS&k=310#story-reversal');
   await detail.waitFor({ state: 'detached' });
+  await run.close();
+}
+
+async function checkStoryEntryDefaults(browser, base) {
+  const run = await openPage(browser, base, desktop, { suffix: '?p=QH&k=400#story-reversal' });
+  const { page } = run;
+  const detail = page.locator('#story-reversal').getByTestId('story-detail');
+  await detail.getByText('400 度时，青海反超北京').waitFor();
+  await page.locator('.editorial-nav-links a[href="#ranking"]').click();
+  await page.waitForURL('**p=QH&k=400#ranking');
+  await page.locator('.editorial-nav-links a[href="#story-reversal"]').click();
+  await page.waitForURL('**p=QH&k=400#story-reversal');
+  assert.equal(await detail.count(), 0);
+  await page.goBack();
+  await page.goBack();
+  await page.waitForURL('**p=QH&k=400#story-reversal');
+  await detail.getByText('400 度时，青海反超北京').waitFor();
+  await page.goForward();
+  await page.goForward();
+  await page.waitForURL('**p=QH&k=400#story-reversal');
+  assert.equal(await detail.count(), 0);
   await run.close();
 }
 
@@ -605,4 +632,4 @@ async function checkLayouts(browser, base) {
   await run.close();
 }
 
-module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkModifiedStoryLink, checkPreview, checkPreviewPauses, checkShare, checkStoryHistory, checkStoryReadability, checkUpdatedStorySelection, desktop, phone };
+module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkModifiedStoryLink, checkPreview, checkPreviewPauses, checkShare, checkStoryEntryDefaults, checkStoryHistory, checkStoryReadability, checkUpdatedStorySelection, desktop, phone };
