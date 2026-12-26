@@ -253,13 +253,19 @@ async function phaseEvidence(page, name, point, keep, {
     'paper recovers after the discharge');
   assert.ok(automatic ? burst.fromUp < 0 : burst.fromUp > 0, 'discharge on the correct side of mouse up');
   if (automatic) {
-    const advancing = timeline.find(frame => frame.actual >= 5200 && frame.actual < 6200 &&
-      frame.sweep[0] > frame.sweep[2] + 15);
-    assert.ok(advancing, 'the leading edge reaches the near paper before the far corner');
+    const sequence = samples.map((frame, index) => ({
+      index, actual: Math.round(frame.at - down), sweep: metrics[index].sweep,
+    })).sort((a, b) => a.actual - b.actual);
+    const advancing = sequence.find(frame => frame.actual >= 5200 && frame.actual < 6785 &&
+      frame.sweep[0] >= 3 && frame.sweep[2] <= -15);
+    assert.ok(advancing, 'the leading edge lights the near paper while the far corner is still dark');
+    await saveFrame('hold-' + name + '-advancing.jpg', samples[advancing.index].data);
     assert.ok(timeline.some(frame => frame.actual >= 4900 && frame.actual < 6200 && frame.sweep[2] <= -15),
       'the far corner darkens before the front arrives');
-    assert.ok(timeline.some(frame => frame.actual >= 5700 && frame.actual < 7100 && frame.sweep[2] >= 6),
-      'the far corner gets brighter than the resting paper');
+    const corner = sequence.find(frame => frame.actual > advancing.actual && frame.actual < 7100 && frame.sweep[2] >= 6);
+    assert.ok(corner, 'the far corner gets brighter than the resting paper after the near paper');
+    await saveFrame('hold-' + name + '-corner.jpg', samples[corner.index].data);
+    console.log(JSON.stringify({ hold: name, advancing, corner }));
     assert.ok(timeline.at(-1).sweep.every(value => Math.abs(value) < 8), 'settled while the left button is still held');
     const afterRelease = metrics.filter((_, index) => phases[index] === 'release');
     assert.ok(afterRelease.length >= 4);
