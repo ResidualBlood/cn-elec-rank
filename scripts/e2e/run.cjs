@@ -6,6 +6,7 @@ const { withBrowser } = require('./browser.cjs');
 const opening = require('./opening.cjs');
 const stories = require('./stories.cjs');
 const exploration = require('./story-exploration.cjs');
+const reader = require('./reader.cjs');
 const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
 const drawer = require('./drawer.cjs');
@@ -90,14 +91,21 @@ const drawerTests = {
   'drawer desktop': check(drawer.checkDrawerDesk),
   'drawer touch': check(drawer.checkDrawerTouch),
 };
+const readerTests = {
+  'reader desktop': check(reader.desktop, desktop),
+  'reader wide': check(reader.desktop, { width: 1920, height: 955 }),
+  'reader phone': check(reader.phone),
+  'reader narrow and rotation': check(reader.narrow),
+};
 const suites = {
-  all: { ...storyTests, ...openingTests, ...shareTests, ...paperTests, ...pickerTests, ...drawerTests },
+  all: { ...storyTests, ...openingTests, ...shareTests, ...paperTests, ...pickerTests, ...drawerTests, ...readerTests },
   drawer: drawerTests,
   picker: pickerTests,
   layout: { layouts: storyTests.layouts },
   opening: openingTests,
   stories: storyTests,
   share: shareTests,
+  reader: readerTests,
   online: {
     'published assets': checkAssets,
     'desktop timeline': openingTests['desktop timeline'],

@@ -10,6 +10,7 @@ import { RankingBoard } from './components/RankingBoard';
 import { ShareCardModal } from './components/ShareCardModal';
 import { StoryChapters } from './components/StoryChapters';
 import { StoryPreview } from './components/StoryPreview';
+import { StoryReader } from './components/StoryReader';
 import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { canPlayCurveIntro, createCurveIntro } from './lib/curve-intro';
 import { TARIFF_DATASET } from './lib/data';
@@ -19,6 +20,7 @@ import { buildStoryData } from './lib/story-charts';
 import {
   storyScenarioState,
   withStoryEntrySelection,
+  type StoryChapterId,
   type StoryEntrySelection,
   type StoryEntrySelections,
   type StoryJumpTarget,
@@ -131,6 +133,10 @@ export function App() {
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
   const [shareCard, setShareCard] = useState<ShareImage | null>(null);
+  const [storyReader, setStoryReader] = useState<{
+    chapter: StoryChapterId;
+    selections: StoryEntrySelections | null;
+  } | null>(null);
   const [storyReturn, setStoryReturn] = useState<StoryReturn | null>(null);
   const [storySelections, setStorySelections] = useState<StoryEntrySelections | null>(() =>
     (window.history.state as StoryHistoryState | null)?.storySelections ?? null);
@@ -145,6 +151,7 @@ export function App() {
   const compareTriggerRef = useRef<HTMLButtonElement | null>(null);
   const recordPickerTrigger = useModalTrigger(pickerMode !== null, compareTriggerRef);
   const recordDrawerTrigger = useModalTrigger(drawerProvinceCode !== null);
+  const recordReaderTrigger = useModalTrigger(storyReader !== null);
   const currentKwhRef = useRef<number>(initialState.monthlyKwh);
   const targetKwhRef = useRef<number>(initialState.monthlyKwh);
   const tweenRafRef = useRef<number | null>(null);
@@ -397,6 +404,8 @@ export function App() {
         : { ...entryState.storySelections };
       previewAnchorRef.current = null;
       setShareCard(null);
+      recordReaderTrigger(null);
+      setStoryReader(null);
       setStoryReturn(restoredStory ?? null);
       setStorySelections(selections);
       if (restoredStory || !entryState.storySelections) {
@@ -423,7 +432,7 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [cancelKwhTween, provinces]);
+  }, [cancelKwhTween, provinces, recordReaderTrigger]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) {
@@ -597,6 +606,12 @@ export function App() {
     window.history.replaceState({ ...entryState, storySelections: selections }, '');
   }, []);
 
+  const handleOpenStoryReader = (chapter: StoryChapterId, opener: HTMLButtonElement): void => {
+    const entry = window.history.state as StoryHistoryState | null;
+    recordReaderTrigger(opener);
+    setStoryReader({ chapter, selections: entry?.storySelections ?? null });
+  };
+
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
     const query = serializeUrlState(scenario, provinces);
@@ -701,6 +716,17 @@ export function App() {
             <a href="#story-reversal">机制反转</a>
             <a href="#ranking">31 省榜</a>
             <a href="#methodology">口径与来源</a>
+            {showBackToTop && (
+              <button
+                type="button"
+                className="story-reader-dock"
+                aria-label="读图，打开章图阅读器"
+                aria-haspopup="dialog"
+                onClick={(event) => handleOpenStoryReader('story-reversal', event.currentTarget)}
+              >
+                读图
+              </button>
+            )}
           </div>
         </nav>
       </header>
@@ -917,6 +943,7 @@ export function App() {
           onSelectionChange={handleStorySelectionChange}
           onViewBill={handleStoryViewBill}
           onShare={setShareCard}
+          onRead={handleOpenStoryReader}
         />
 
         <RankingBoard
@@ -970,6 +997,16 @@ export function App() {
       )}
 
       {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
+
+      {storyReader && (
+        <StoryReader
+          start={storyReader.chapter}
+          data={storyData}
+          provinces={provinces}
+          selections={storyReader.selections}
+          onClose={() => setStoryReader(null)}
+        />
+      )}
 
       {toastMessage && (
         <div

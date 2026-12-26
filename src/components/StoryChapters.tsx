@@ -35,17 +35,30 @@ import { calcProvinceBill, resolveRegion, type ProvinceTariff } from '../lib/tar
 import { buildShareUrl, parseUrlState } from '../lib/url-state';
 import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
 import { StoryDetail, useStoryDisclosure } from './StoryDetail';
+import { useReaderChartHeight } from './story-reader-layout';
 import { useChapterReading } from './useChapterReading';
 import './story-interactions.css';
 
-interface StoryChaptersProps {
+type OpenStoryReader = (chapter: StoryChapterId, opener: HTMLButtonElement) => void;
+
+type StoryChaptersProps = {
   provinces: readonly ProvinceTariff[];
   data: ReturnType<typeof buildStoryData>;
+} & ({
+  reader?: never;
   entrySelections: StoryEntrySelections | null;
   onSelectionChange: (selection: StoryEntrySelection) => void;
   onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin) => void;
   onShare: (card: ShareImage) => void;
-}
+  onRead: OpenStoryReader;
+} | {
+  reader: StoryOrigin;
+  entrySelections?: never;
+  onSelectionChange?: never;
+  onViewBill?: never;
+  onShare?: never;
+  onRead?: never;
+});
 
 interface FlowParticle {
   t: number;
@@ -115,8 +128,32 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, data, entrySelections, onSelectionChange, onViewBill, onShare }: StoryChaptersProps) {
+function StoryChartActions({ chapter, onRead, onShare }: {
+  chapter: StoryChapterId;
+  onRead: OpenStoryReader;
+  onShare: () => void;
+}) {
+  return (
+    <div className="story-chart-actions">
+      <button
+        type="button"
+        className="story-action story-reader-entry"
+        aria-haspopup="dialog"
+        onClick={(event) => onRead(chapter, event.currentTarget)}
+      >
+        单独看图
+      </button>
+      <button type="button" className="story-action" onClick={onShare}>
+        分享这张图
+      </button>
+    </div>
+  );
+}
+
+export function StoryChapters({ provinces, data, entrySelections, onSelectionChange, onViewBill, onShare, onRead, reader }: StoryChaptersProps) {
+  const reading = reader !== undefined;
   const act1Ref = useRef<HTMLDivElement | null>(null);
+  const readerReversalSvg = useRef<SVGSVGElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
   const act1Revealed = useScrollReveal(act1Ref);
@@ -129,19 +166,19 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
 
   const { provincesByCode, reversal: act1Data, flow: act2Data, subregions: act3Data } = data;
 
-  const [landing] = useState(() => ({
+  const [landing] = useState(() => reader ? null : ({
     hash: window.location.hash,
     state: parseUrlState(window.location.search, provinces),
   }));
-  const initialReversal = landing.hash === '#story-reversal'
+  const initialReversal = landing?.hash === '#story-reversal'
     && landing.state.mode === 'annual_avg' && landing.state.monthlyKwh === 400
     && (landing.state.provinceCode === 'SH' || landing.state.provinceCode === 'QH')
     ? landing.state.provinceCode : null;
-  const initialFlow = landing.hash === '#story-reverse-tier'
+  const initialFlow = landing?.hash === '#story-reverse-tier'
     && landing.state.mode === 'summer_jul' && landing.state.monthlyKwh === 400
     && (landing.state.provinceCode === 'XZ' || landing.state.provinceCode === 'XJ')
     ? landing.state.provinceCode : null;
-  const initialBar = landing.hash === '#story-subregions'
+  const initialBar = landing?.hash === '#story-subregions'
     && landing.state.mode === 'annual_avg' && landing.state.monthlyKwh === 200
     ? act3Data.rows.find((row) => {
         if (row.provinceCode !== landing.state.provinceCode) {
@@ -153,12 +190,12 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     : undefined;
 
   const reversal = useStoryDisclosure<ReversalStoryFocus>(initialReversal, (selection) =>
-    onSelectionChange({ chapter: 'story-reversal', selection }));
+    onSelectionChange?.({ chapter: 'story-reversal', selection }));
   const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow, (selection) =>
-    onSelectionChange({ chapter: 'story-reverse-tier', selection }));
+    onSelectionChange?.({ chapter: 'story-reverse-tier', selection }));
   const initialBarKey = initialBar?.key ?? null;
   const bars = useStoryDisclosure(initialBarKey, (selection) =>
-    onSelectionChange({ chapter: 'story-subregions', selection }), 'chart');
+    onSelectionChange?.({ chapter: 'story-subregions', selection }), 'chart');
   const { restore: restoreReversal } = reversal;
   const { restore: restoreFlow } = flow;
   const { restore: restoreBar } = bars;
@@ -168,16 +205,16 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
       restoreFlow(entrySelections['story-reverse-tier'] ?? null);
       restoreBar(entrySelections['story-subregions'] ?? null);
     } else if (initialReversal) {
-      onSelectionChange({ chapter: 'story-reversal', selection: { key: initialReversal, placement: 'text' } });
+      onSelectionChange?.({ chapter: 'story-reversal', selection: { key: initialReversal, placement: 'text' } });
     } else if (initialFlow) {
-      onSelectionChange({ chapter: 'story-reverse-tier', selection: { key: initialFlow, placement: 'text' } });
+      onSelectionChange?.({ chapter: 'story-reverse-tier', selection: { key: initialFlow, placement: 'text' } });
     } else if (initialBarKey) {
-      onSelectionChange({ chapter: 'story-subregions', selection: { key: initialBarKey, placement: 'chart' } });
+      onSelectionChange?.({ chapter: 'story-subregions', selection: { key: initialBarKey, placement: 'chart' } });
     }
   }, [entrySelections, initialReversal, initialFlow, initialBarKey, onSelectionChange, restoreReversal, restoreFlow, restoreBar]);
-  const act1Focus = reversal.selection?.key ?? null;
-  const act2Focus = flow.selection?.key ?? null;
-  const act3Focus = bars.selection?.key ?? null;
+  const act1Focus = (reader?.chapter === 'story-reversal' ? reader.selection : reversal.selection)?.key ?? null;
+  const act2Focus = (reader?.chapter === 'story-reverse-tier' ? reader.selection : flow.selection)?.key ?? null;
+  const act3Focus = (reader?.chapter === 'story-subregions' ? reader.selection : bars.selection)?.key ?? null;
   const act1AnchorKwh = act1Data.sh400.monthlyKwh;
   const act2AnchorKwh = act2Data.at400.kwh;
   const { kwh: act1ProbeKwh, reset: resetAct1Reading, attributes: act1Reading } =
@@ -220,7 +257,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     let rafId: number | null = null;
     let lastTime = performance.now();
     let frameCount = 0;
-    let reduced = prefersReducedMotion();
+    let reduced = reading || prefersReducedMotion();
     let inViewport = false;
     let revealStartTime: number | null = null;
     let revealProgress = reduced ? 1 : 0;
@@ -529,7 +566,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
     const handleMotionChange = (): void => {
-      reduced = prefersReducedMotion();
+      reduced = reading || prefersReducedMotion();
       if (reduced) {
         revealProgress = 1;
         stopLoop();
@@ -590,10 +627,11 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
       document.removeEventListener('visibilitychange', handleVisibility);
       mql?.removeEventListener?.('change', handleMotionChange);
     };
-  }, [act2Data]);
+  }, [act2Data, reading]);
 
-  const { width: act1SvgW, height: act1SvgH, ...act1Pad } = REVERSAL_VIEW;
+  const { width: act1SvgW, height: act1DefaultHeight, ...act1Pad } = REVERSAL_VIEW;
   const act1PlotW = REVERSAL_PLOT_WIDTH;
+  const act1SvgH = useReaderChartHeight(readerReversalSvg, act1SvgW, act1DefaultHeight);
   const act1PlotH = act1SvgH - act1Pad.top - act1Pad.bottom;
   const act1X = (kwh: number): number =>
     act1Pad.left + (kwh / REVERSAL_MAX_KWH) * act1PlotW;
@@ -614,9 +652,10 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         tone: 'neutral' as const,
       };
     });
-    const laidOut = resolveCalloutLayout(raw, act1Pad.top + 12, act1Pad.top + act1PlotH - 8, 27);
+    const labelGap = Math.round(act1SvgH) > act1DefaultHeight ? 31 : 27;
+    const laidOut = resolveCalloutLayout(raw, act1Pad.top + 12, act1Pad.top + act1PlotH - 8, labelGap);
     return new Map(laidOut.map((item) => [item.provinceCode, item.y]));
-  }, [act1Data]);
+  }, [act1Data, act1PlotH]);
 
   const act1Snapshot = useMemo(() => {
     if (act1ReadKwh === null) {
@@ -651,7 +690,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         {...scene}
         id={reversal.id}
         onClose={reversal.close}
-        onViewBill={(trigger) => onViewBill(scene.target, trigger, {
+        onViewBill={(trigger) => onViewBill?.(scene.target, trigger, {
           chapter: 'story-reversal', selection: { key: focus, placement: 'text' },
         })}
       />
@@ -665,7 +704,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         {...scene}
         id={bars.id}
         onClose={bars.close}
-        onViewBill={(trigger) => onViewBill(scene.target, trigger, {
+        onViewBill={(trigger) => onViewBill?.(scene.target, trigger, {
           chapter: 'story-subregions', selection: { key: row.key, placement },
         })}
       />
@@ -677,21 +716,22 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
   const guangdongBar = act3Data.rows.find((row) => row.regionId === 'gd-9')!;
   const shanghaiBar = act3Data.rows.find((row) => row.provinceCode === 'SH')!;
   const innerMongoliaBar = act3Data.rows.find((row) => row.regionId === 'nm-4')!;
+  const showsChapter = (chapter: StoryChapterId) => !reader || reader.chapter === chapter;
 
   return (
-    <div className="story-chapters-band" aria-label="电价机制深度观察三幕长文">
-      <section
-        id="story-reversal"
+    <div className="story-chapters-band" aria-label={reader ? undefined : '电价机制深度观察三幕长文'}>
+      {showsChapter('story-reversal') && <section
+        id={reader ? undefined : 'story-reversal'}
         className="story-act-section"
         aria-label="幕一：400度大反转"
-        tabIndex={-1}
-        onKeyDown={reversal.onKeyDown}
+        tabIndex={reader ? undefined : -1}
+        onKeyDown={reader ? undefined : reversal.onKeyDown}
       >
         <div
           ref={act1Ref}
-          className={`editorial-container story-split-grid scroll-reveal-group${act1Revealed ? ' scroll-reveal-visible' : ''}`}
+          className={reader ? 'editorial-container' : `editorial-container story-split-grid scroll-reveal-group${act1Revealed ? ' scroll-reveal-visible' : ''}`}
         >
-          <div className="story-text-col scroll-reveal-item">
+          {!reader && <div className="story-text-col scroll-reveal-item">
             <p className="editorial-kicker">01 · 阶梯反转 · 全年均摊</p>
             <h2 className="story-serif-heading">
               从 200 度到 400 度，全国电费榜发生两次大反转
@@ -727,16 +767,18 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
               </p>
               {act1Focus && reversalDetails(act1Focus)}
             </div>
-          </div>
+          </div>}
 
-          <div className="story-visual-col scroll-reveal-item scroll-reveal-delay">
+          <div className={reader ? 'story-visual-col' : 'story-visual-col scroll-reveal-item scroll-reveal-delay'}>
             <div
-              className={`story-chart-wrap story-chart-sweep${act1Revealed ? ' story-chart-sweep-revealed' : ''}`}
+              className={`story-chart-wrap story-chart-sweep${reader || act1Revealed ? ' story-chart-sweep-revealed' : ''}`}
               data-testid="story-act1-chart"
               data-story-focus={act1Focus ?? undefined}
             >
               <svg
+                ref={reader ? readerReversalSvg : undefined}
                 viewBox={`0 0 ${act1SvgW} ${act1SvgH}`}
+                style={reader ? { aspectRatio: `${act1SvgW} / ${act1DefaultHeight}` } : undefined}
                 className="story-reversal-svg story-chart-input"
                 aria-label="反转图月用电量，全年均摊"
                 aria-description="横移或按方向键读数"
@@ -834,8 +876,8 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                         data-story-series={s.code}
                         className={isEmphasized ? 'story-series-emphasized' : undefined}
                         style={{
-                          opacity: isDimmed ? 0.24 : 1,
-                          transition: 'opacity 180ms ease',
+                          opacity: isDimmed && !reader ? 0.24 : 1,
+                          transition: reader ? undefined : 'opacity 180ms ease',
                         }}
                       >
                         <path
@@ -843,6 +885,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                           fill="none"
                           stroke={s.color}
                           strokeWidth={isEmphasized ? s.strokeWidth + 1.1 : s.strokeWidth}
+                          opacity={reader && isDimmed ? 0.38 : undefined}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
@@ -851,13 +894,14 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                           fill="none"
                           stroke={s.color}
                           strokeWidth="1.25"
+                          opacity={reader && isDimmed ? 0.68 : undefined}
                           strokeLinecap="round"
                           className="story-series-leader"
                         />
                         <text
                           x={endX + 17}
                           y={labelY}
-                          fill={s.color}
+                          fill={reader ? `color-mix(in srgb, ${s.color} 55%, var(--ink))` : s.color}
                           fontSize="11.5"
                           fontWeight={isEmphasized ? '700' : '600'}
                           dominantBaseline="middle"
@@ -940,7 +984,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                   <span className="story-hover-kwh tnum">
                     {act1ProbeKwh !== null && '临时读数 · '}{act1ReadKwh} 度/月
                   </span>
-                  {act1ProbeKwh !== null && (
+                  {!reader && act1ProbeKwh !== null && (
                     <span className="story-reading-origin">分享采用{act1Focus === 'QH' ? '青海' : '上海'} {act1AnchorKwh} 度</span>
                   )}
                   <div className="story-hover-list">
@@ -964,30 +1008,28 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
             </ul>
             <div className="story-chart-footer">
               <span>折合均价（元/度） · 月用电量（度）</span>
-              <button
-                type="button"
-                className="story-action"
-                onClick={() => {
+              {!reader && <StoryChartActions
+                chapter="story-reversal"
+                onRead={onRead}
+                onShare={() => {
                   const focus = act1Focus ?? 'SH';
                   const url = storyShareUrl('story-reversal', reversalScene(act1Data, focus).target);
                   onShare(createStoryShareImage(reversalShareContent(act1Data, focus, url)));
                 }}
-              >
-                分享这张图
-              </button>
+              />}
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
-      <section
-        id="story-reverse-tier"
+      {showsChapter('story-reverse-tier') && <section
+        id={reader ? undefined : 'story-reverse-tier'}
         className="story-act-section story-act-flow"
         aria-label="幕二：全国唯一的倒阶梯与新疆一口价"
-        tabIndex={-1}
-        onKeyDown={flow.onKeyDown}
+        tabIndex={reader ? undefined : -1}
+        onKeyDown={reader ? undefined : flow.onKeyDown}
       >
-        <div
+        {!reader && <div
           ref={act2Ref}
           className={`editorial-container story-flow-head scroll-reveal${act2Revealed ? ' scroll-reveal-visible' : ''}`}
         >
@@ -1017,7 +1059,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
               />
             )}
           </div>
-        </div>
+        </div>}
 
         <div
           ref={flowWrapRef}
@@ -1040,7 +1082,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                 {act2ProbeKwh !== null ? '临时读数' : act2Focus === 'XZ' ? '查看西藏' : act2Focus === 'XJ' ? '查看新疆' : '默认聚焦'} ·{' '}
                 <strong>{formatKwh(act2Snapshot.kwh)} 度/月</strong>
               </span>
-              {act2ProbeKwh !== null && (
+              {!reader && act2ProbeKwh !== null && (
                 <span className="story-reading-origin">分享采用{act2Focus === 'XJ' ? '新疆' : '西藏'} {act2AnchorKwh} 度</span>
               )}
               <span className="story-flow-hud-item story-hud-warm">
@@ -1061,34 +1103,32 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
             </div>
             <div className="story-chart-footer">
               <span>折合均价（元/度） · 月用电量（度）</span>
-              <button
-                type="button"
-                className="story-action"
-                onClick={() => {
+              {!reader && <StoryChartActions
+                chapter="story-reverse-tier"
+                onRead={onRead}
+                onShare={() => {
                   const focus = act2Focus ?? 'XZ';
                   const url = storyShareUrl('story-reverse-tier', flowScene(act2Data, focus).target);
                   onShare(createStoryShareImage(flowShareContent(act2Data, focus, url)));
                 }}
-              >
-                分享这张图
-              </button>
+              />}
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
-      <section
-        id="story-subregions"
+      {showsChapter('story-subregions') && <section
+        id={reader ? undefined : 'story-subregions'}
         className="story-act-section"
         aria-label="幕三：省内多价区落差"
-        tabIndex={-1}
-        onKeyDown={bars.onKeyDown}
+        tabIndex={reader ? undefined : -1}
+        onKeyDown={reader ? undefined : bars.onKeyDown}
       >
         <div
           ref={act3Ref}
-          className={`editorial-container story-split-grid scroll-reveal-group${act3Revealed ? ' scroll-reveal-visible' : ''}`}
+          className={reader ? 'editorial-container' : `editorial-container story-split-grid scroll-reveal-group${act3Revealed ? ' scroll-reveal-visible' : ''}`}
         >
-          <div className="story-text-col scroll-reveal-item">
+          {!reader && <div className="story-text-col scroll-reveal-item">
             <p className="editorial-kicker">03 · 省内多价区 · 200 度月电费实算</p>
             <h2 className="story-serif-heading">
               同用 200 度，广东潮汕比上海贵
@@ -1112,42 +1152,47 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
               </p>
               {focusedBar && bars.selection?.placement === 'text' && subregionDetails(focusedBar, 'text')}
             </div>
-          </div>
+          </div>}
 
-          <div className="story-visual-col scroll-reveal-item scroll-reveal-delay">
+          <div className={reader ? 'story-visual-col' : 'story-visual-col scroll-reveal-item scroll-reveal-delay'}>
             <div
-              className={`story-bars-list${act3Revealed ? ' story-bars-revealed' : ''}`}
+              className={`story-bars-list${reader || act3Revealed ? ' story-bars-revealed' : ''}`}
               data-testid="story-subregion-bars"
+              role={reader ? 'list' : undefined}
             >
               {act3Data.rows.map((row, idx) => {
                 const widthPct = Math.max(18, (row.bill200 / act3Data.maxBill) * 100);
                 const isHighlighted = act3Focus === row.key;
-                return (
+                const attributes = {
+                  'data-testid': `story-bar-${row.key}`,
+                  'data-story-selected': isHighlighted || undefined,
+                  className: `story-bar-row story-bar-row-${row.tone}${isHighlighted ? ' story-bar-row-highlighted' : ''}`,
+                };
+                const bar = (
+                  <>
+                    <div className="story-bar-top">
+                      <span className="story-bar-label">{row.label}</span>
+                      <span className="story-bar-meta tnum">
+                        首档 {formatPrice(row.basePrice)} 元/度 ·{' '}
+                        <strong>¥{formatYuan(row.bill200)}</strong>
+                      </span>
+                    </div>
+                    <div className="story-bar-track" aria-hidden="true">
+                      <span
+                        className={`story-bar-fill story-bar-fill-${row.tone}`}
+                        style={{
+                          width: `${widthPct.toFixed(1)}%`,
+                          transitionDelay: `${idx * 55}ms`,
+                        }}
+                      />
+                    </div>
+                  </>
+                );
+                return reader ? (
+                  <div key={row.key} {...attributes} role="listitem">{bar}</div>
+                ) : (
                   <Fragment key={row.key}>
-                    <button
-                      type="button"
-                      data-testid={`story-bar-${row.key}`}
-                      data-story-selected={isHighlighted || undefined}
-                      className={`story-bar-row story-bar-row-${row.tone}${isHighlighted ? ' story-bar-row-highlighted' : ''}`}
-                      {...bars.trigger(row.key, 'chart')}
-                    >
-                      <div className="story-bar-top">
-                        <span className="story-bar-label">{row.label}</span>
-                        <span className="story-bar-meta tnum">
-                          首档 {formatPrice(row.basePrice)} 元/度 ·{' '}
-                          <strong>¥{formatYuan(row.bill200)}</strong>
-                        </span>
-                      </div>
-                      <div className="story-bar-track" aria-hidden="true">
-                        <span
-                          className={`story-bar-fill story-bar-fill-${row.tone}`}
-                          style={{
-                            width: `${widthPct.toFixed(1)}%`,
-                            transitionDelay: `${idx * 55}ms`,
-                          }}
-                        />
-                      </div>
-                    </button>
+                    <button type="button" {...attributes} {...bars.trigger(row.key, 'chart')}>{bar}</button>
                     {bars.isOpen(row.key, 'chart') && subregionDetails(row, 'chart')}
                   </Fragment>
                 );
@@ -1155,21 +1200,19 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
             </div>
             <div className="story-chart-footer">
               <span>全年均摊 · 每月 200 度 · 上海为基准</span>
-              <button
-                type="button"
-                className="story-action"
-                onClick={() => {
+              {!reader && <StoryChartActions
+                chapter="story-subregions"
+                onRead={onRead}
+                onShare={() => {
                   const row = focusedBar ?? guangdongBar;
                   const url = storyShareUrl('story-subregions', subregionScene(act3Data, row).target);
                   onShare(createStoryShareImage(subregionShareContent(act3Data, row, url)));
                 }}
-              >
-                分享这张图
-              </button>
+              />}
             </div>
           </div>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

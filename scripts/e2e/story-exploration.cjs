@@ -258,18 +258,30 @@ async function readMarkers(chart, kind, point) {
       if (!marker) return null;
       const line = marker.querySelector('line');
       const circles = [...marker.querySelectorAll('circle')];
+      const paths = [...svg.querySelectorAll('[data-story-series] path:not(.story-series-leader)')];
       const screenX = svg.createSVGPoint();
       const lineX = Number(line.getAttribute('x1'));
       screenX.x = lineX;
       return {
         x: screenX.matrixTransform(svg.getScreenCTM()).x,
-        dots: circles.map(circle => [Number(circle.getAttribute('cx')), Number(circle.getAttribute('cy'))]),
+        dots: circles.map(circle => {
+          const path = paths.find(series => series.getAttribute('stroke') === circle.getAttribute('stroke'));
+          let low = 0;
+          let high = path.getTotalLength();
+          while (high - low > 0.05) {
+            const middle = (low + high) / 2;
+            if (path.getPointAtLength(middle).x < lineX) low = middle;
+            else high = middle;
+          }
+          return [Number(circle.getAttribute('cx')), Number(circle.getAttribute('cy')), path.getPointAtLength(high).y];
+        }),
         lineX,
+        bottom: svg.viewBox.baseVal.height - 38,
       };
     });
     assert.ok(coords && Math.abs(coords.x - point.x) <= 2, JSON.stringify(coords));
     assert.equal(coords.dots.length, 5);
-    assert.ok(coords.dots.every(([x, y]) => x === coords.lineX && y > 28 && y < 312), JSON.stringify(coords));
+    assert.ok(coords.dots.every(([x, y, plottedY]) => x === coords.lineX && y > 28 && y < coords.bottom && Math.abs(y - plottedY) < 1), JSON.stringify(coords));
     return coords;
   }
   const pixels = await readFlowMarkers(chart.graphic, point);
@@ -418,6 +430,24 @@ function touchEvent(cdp, kind, point) {
   return cdp.send('Input.dispatchTouchEvent', { type: kind, touchPoints: point ? [point] : [] });
 }
 
+async function probeReaderTouch(page, dialog, cdp, chapterId) {
+  const kind = chapterId === reversal.id ? reversal : flow;
+  const chart = { graphic: dialog.locator(kind.graphic), readout: dialog.getByTestId(kind.readout) };
+  const originalScroll = await chart.graphic.evaluate(el => el.closest('.story-reader-scroll').scrollTop);
+  await inspectSamples(page, chart, kind, async (point, index, bounds) => {
+    if (index === 0) {
+      const start = kind === reversal ? pointFor(bounds, kind, 330) : { x: point.x - 30, y: point.y };
+      assert.ok(await chart.graphic.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), start));
+      await touchEvent(cdp, 'touchStart', start);
+    }
+    await touchEvent(cdp, 'touchMove', point);
+  }, 'reader-probe-' + kind.code);
+  assert.equal(await chart.graphic.evaluate(el => el.closest('.story-reader-scroll').scrollTop), originalScroll);
+  await touchEvent(cdp, 'touchEnd');
+  assert.equal(await chart.graphic.getAttribute('aria-valuenow'), '400');
+  assert.doesNotMatch(await chart.readout.innerText(), /临时读数/);
+}
+
 async function chaptersTouch(browser, base) {
   for (const kind of [reversal, flow]) {
     const run = await openPage(browser, base, phone, { suffix: '?p=JS&k=310' });
@@ -506,4 +536,4 @@ async function chaptersTouch(browser, base) {
   await small.close();
 }
 
-module.exports = { previewPlayback, previewVisibility, chaptersMouse, chaptersTouch };
+module.exports = { previewPlayback, previewVisibility, chaptersMouse, chaptersTouch, probeReaderTouch };

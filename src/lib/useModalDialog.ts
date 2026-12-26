@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
 
 export function useModalDialog() {
   const ref = useRef<HTMLDialogElement>(null);
@@ -42,7 +42,7 @@ export function useModalTrigger(open: boolean, fallback?: RefObject<HTMLButtonEl
     }
   }, [open, fallback]);
 
-  return (element: HTMLButtonElement): void => {
-    triggerRef.current = { element, scrollY: window.scrollY };
-  };
+  return useCallback((element: HTMLButtonElement | null): void => {
+    triggerRef.current = element ? { element, scrollY: window.scrollY } : null;
+  }, []);
 }
