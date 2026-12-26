@@ -13,11 +13,30 @@ export interface PaperGradientSample {
   h: number;
 }
 
+export interface PaperDirtyRect {
+  minCol: number;
+  maxCol: number;
+  minRow: number;
+  maxRow: number;
+}
+
+export interface PaperDrawRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+}
+
 export interface PaperLightingStats {
   shadowPixels: number;
   highlightPixels: number;
   maxShadowAlpha: number;
   maxHighlightAlpha: number;
+  dirtyRect: PaperDirtyRect | null;
 }
 
 const TARGET_CELL_PX = 12;
@@ -25,6 +44,7 @@ const REFERENCE_CELL_PX = 12;
 const MAX_CELLS = 20000;
 const MIN_COLS = 24;
 const MIN_ROWS = 16;
+const DIRTY_PAD_CELLS = 2;
 
 const MAX_FRAME_DT = 0.033;
 const FIXED_SUB_DT = 1 / 60;
@@ -53,8 +73,8 @@ const SHADOW_G = 44;
 const SHADOW_B = 34;
 
 const HIGHLIGHT_R = 255;
-const HIGHLIGHT_G = 253;
-const HIGHLIGHT_B = 248;
+const HIGHLIGHT_G = 255;
+const HIGHLIGHT_B = 253;
 
 const AO_R = 164;
 const AO_G = 120;
@@ -91,6 +111,51 @@ function computeGridDimensions(
 
   const cellPx = Math.sqrt((safeW / cols) * (safeH / rows));
   return { cols, rows, cellPx };
+}
+
+export function computeFieldDrawRect(
+  dirtyRect: PaperDirtyRect,
+  cols: number,
+  rows: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): PaperDrawRect {
+  const spanCols = Math.max(1, cols - 1);
+  const spanRows = Math.max(1, rows - 1);
+  const sw = Math.max(0, dirtyRect.maxCol - dirtyRect.minCol);
+  const sh = Math.max(0, dirtyRect.maxRow - dirtyRect.minRow);
+  return {
+    sx: dirtyRect.minCol + 0.5,
+    sy: dirtyRect.minRow + 0.5,
+    sw,
+    sh,
+    dx: (dirtyRect.minCol / spanCols) * viewportWidth,
+    dy: (dirtyRect.minRow / spanRows) * viewportHeight,
+    dw: (sw / spanCols) * viewportWidth,
+    dh: (sh / spanRows) * viewportHeight,
+  };
+}
+
+export function mergeDirtyRects(
+  a: PaperDirtyRect | null,
+  b: PaperDirtyRect | null,
+  cols: number,
+  rows: number,
+  extraPad = 0,
+): PaperDirtyRect | null {
+  if (!a && !b) {
+    return null;
+  }
+  const minCol = Math.min(a ? a.minCol : cols - 1, b ? b.minCol : cols - 1) - extraPad;
+  const maxCol = Math.max(a ? a.maxCol : 0, b ? b.maxCol : 0) + extraPad;
+  const minRow = Math.min(a ? a.minRow : rows - 1, b ? b.minRow : rows - 1) - extraPad;
+  const maxRow = Math.max(a ? a.maxRow : 0, b ? b.maxRow : 0) + extraPad;
+  return {
+    minCol: Math.max(0, minCol),
+    maxCol: Math.min(cols - 1, maxCol),
+    minRow: Math.max(0, minRow),
+    maxRow: Math.min(rows - 1, maxRow),
+  };
 }
 
 export class PaperField {
@@ -367,13 +432,6 @@ export class PaperField {
     return true;
   }
 
-  sampleHeightAtCell(cx: number, cy: number): number {
-    if (cx < 0 || cx >= this._cols || cy < 0 || cy >= this._rows) {
-      return 0;
-    }
-    return this.h[cy * this._cols + cx];
-  }
-
   sampleGradient(viewportX: number, viewportY: number): PaperGradientSample {
     if (!this.fieldActive || !Number.isFinite(viewportX) || !Number.isFinite(viewportY)) {
       return { gx: 0, gy: 0, h: 0 };
@@ -431,6 +489,10 @@ export class PaperField {
     let highlightPixels = 0;
     let maxShadowAlpha = 0;
     let maxHighlightAlpha = 0;
+    let rawMinCol = cols;
+    let rawMaxCol = -1;
+    let rawMinRow = rows;
+    let rawMaxRow = -1;
 
     pixels.fill(0);
 
@@ -447,22 +509,11 @@ export class PaperField {
         let dirG = 0;
         let dirB = 0;
         let dirA = 0;
+        let aoA = 0;
 
-        if (lit < -0.004) {
-          const s = -lit;
-          dirA = Math.min(0.24, (s * 0.44) / (1 + s * 0.55));
-          dirR = SHADOW_R;
-          dirG = SHADOW_G;
-          dirB = SHADOW_B;
-          if (dirA > 0.008) {
-            shadowPixels += 1;
-            if (dirA > maxShadowAlpha) {
-              maxShadowAlpha = dirA;
-            }
-          }
-        } else if (lit > 0.004) {
+        if (lit > 0.004) {
           const b = lit;
-          dirA = Math.min(0.46, (b * 0.96) / (1 + b * 0.65));
+          dirA = Math.min(0.93, (b * 3.1) / (1 + b * 1.9));
           dirR = HIGHLIGHT_R;
           dirG = HIGHLIGHT_G;
           dirB = HIGHLIGHT_B;
@@ -472,9 +523,25 @@ export class PaperField {
               maxHighlightAlpha = dirA;
             }
           }
+        } else {
+          if (lit < -0.004) {
+            const s = -lit;
+            dirA = Math.min(0.145, (s * 0.34) / (1 + s * 1.35));
+            dirR = SHADOW_R;
+            dirG = SHADOW_G;
+            dirB = SHADOW_B;
+            if (dirA > 0.008) {
+              shadowPixels += 1;
+              if (dirA > maxShadowAlpha) {
+                maxShadowAlpha = dirA;
+              }
+            }
+          }
+          if (heightVal < -0.002) {
+            aoA = Math.min(0.036, -heightVal * 0.16);
+          }
         }
 
-        const aoA = heightVal < -0.002 ? Math.min(0.062, -heightVal * 0.28) : 0;
         const outA = dirA + aoA * (1 - dirA);
 
         if (outA > 0.002) {
@@ -485,15 +552,39 @@ export class PaperField {
           pixels[pIdx + 1] = Math.round((dirG * dirA + AO_G * aoWeight) * invA);
           pixels[pIdx + 2] = Math.round((dirB * dirA + AO_B * aoWeight) * invA);
           pixels[pIdx + 3] = Math.round(outA * 255);
+
+          if (x < rawMinCol) {
+            rawMinCol = x;
+          }
+          if (x > rawMaxCol) {
+            rawMaxCol = x;
+          }
+          if (y < rawMinRow) {
+            rawMinRow = y;
+          }
+          if (y > rawMaxRow) {
+            rawMaxRow = y;
+          }
         }
       }
     }
+
+    const dirtyRect: PaperDirtyRect | null =
+      rawMaxCol >= rawMinCol && rawMaxRow >= rawMinRow
+        ? {
+            minCol: Math.max(0, rawMinCol - DIRTY_PAD_CELLS),
+            maxCol: Math.min(cols - 1, rawMaxCol + DIRTY_PAD_CELLS),
+            minRow: Math.max(0, rawMinRow - DIRTY_PAD_CELLS),
+            maxRow: Math.min(rows - 1, rawMaxRow + DIRTY_PAD_CELLS),
+          }
+        : null;
 
     return {
       shadowPixels,
       highlightPixels,
       maxShadowAlpha,
       maxHighlightAlpha,
+      dirtyRect,
     };
   }
 

@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { PaperField } from '../lib/paper-field';
+import {
+  PaperField,
+  computeFieldDrawRect,
+  mergeDirtyRects,
+  type PaperDirtyRect,
+} from '../lib/paper-field';
 import { prefersReducedMotion } from '../lib/useScrollReveal';
 
 type FiberLayer = 'far' | 'near';
@@ -160,8 +165,8 @@ function createXuanPaperTileUrl(): string {
       const gx = heightMap[row + ((x + 1) & mask)] - heightMap[row + ((x + mask) & mask)];
       const gy = heightMap[downRow + x] - heightMap[upRow + x];
       const lit = (gx + gy) * SQRT_HALF;
-      const ridge = clamp(lit * 18.5 + heightMap[idx] * 4.4, -12, 12);
-      const warmShift = (rand() - 0.48) * 1.6;
+      const ridge = clamp(lit * 12.2 + heightMap[idx] * 2.9, -8.5, 8.5);
+      const warmShift = (rand() - 0.48) * 1.1;
       const pIdx = idx * 4;
       data[pIdx] = Math.round(clamp(247 + ridge + warmShift * 0.7, 228, 255));
       data[pIdx + 1] = Math.round(clamp(245 + ridge + warmShift * 0.25, 224, 255));
@@ -306,6 +311,7 @@ export function AmbientPaperBackdrop() {
     fieldCanvas.height = paperField.rows;
     const fieldCtx = fieldCanvas.getContext('2d');
     let fieldImageData = fieldCtx ? fieldCtx.createImageData(paperField.cols, paperField.rows) : null;
+    let prevDirtyRect: PaperDirtyRect | null = null;
 
     let rafId: number | null = null;
     let lastTime = performance.now();
@@ -330,6 +336,7 @@ export function AmbientPaperBackdrop() {
         fieldCanvas.width = paperField.cols;
         fieldCanvas.height = paperField.rows;
         fieldImageData = fieldCtx.createImageData(paperField.cols, paperField.rows);
+        prevDirtyRect = null;
       }
     };
 
@@ -341,6 +348,8 @@ export function AmbientPaperBackdrop() {
       fieldActive: boolean,
     ): void => {
       const pad = 28;
+      const spanX = width + pad * 2;
+      const spanY = height + pad * 2;
       for (let i = 0; i < group.length; i += 1) {
         const p = group[i];
         if (!reduced && dt > 0) {
@@ -353,16 +362,8 @@ export function AmbientPaperBackdrop() {
           p.y += p.vy * dt - scrollDelta * p.parallax;
           p.angle += p.spin * dt;
 
-          if (p.x < -pad) {
-            p.x = width + pad;
-          } else if (p.x > width + pad) {
-            p.x = -pad;
-          }
-          if (p.y < -pad) {
-            p.y = height + pad;
-          } else if (p.y > height + pad) {
-            p.y = -pad;
-          }
+          p.x = ((((p.x + pad) % spanX) + spanX) % spanX) - pad;
+          p.y = ((((p.y + pad) % spanY) + spanY) % spanY) - pad;
         }
 
         let drawX = p.x;
@@ -445,12 +446,42 @@ export function AmbientPaperBackdrop() {
       updateWashes(reduced ? 0 : sec);
 
       let fieldActive = false;
+      let activeDirtyRect: PaperDirtyRect | null = null;
       if (!reduced && paperField.isActive()) {
         fieldActive = dt > 0 ? paperField.step(dt) : paperField.isActive();
         if (fieldActive && fieldCtx && fieldImageData) {
-          paperField.renderLightingToPixels(fieldImageData.data);
-          fieldCtx.putImageData(fieldImageData, 0, 0);
+          const lightingStats = paperField.renderLightingToPixels(fieldImageData.data);
+          activeDirtyRect = lightingStats.dirtyRect;
+          const uploadRect = mergeDirtyRects(
+            prevDirtyRect,
+            activeDirtyRect,
+            paperField.cols,
+            paperField.rows,
+            1,
+          );
+          if (uploadRect) {
+            fieldCtx.putImageData(
+              fieldImageData,
+              0,
+              0,
+              uploadRect.minCol,
+              uploadRect.minRow,
+              uploadRect.maxCol - uploadRect.minCol + 1,
+              uploadRect.maxRow - uploadRect.minRow + 1,
+            );
+          }
+          prevDirtyRect = activeDirtyRect;
         }
+      }
+
+      if ((!fieldActive || !activeDirtyRect) && prevDirtyRect && fieldCtx) {
+        fieldCtx.clearRect(
+          prevDirtyRect.minCol,
+          prevDirtyRect.minRow,
+          prevDirtyRect.maxCol - prevDirtyRect.minCol + 1,
+          prevDirtyRect.maxRow - prevDirtyRect.minRow + 1,
+        );
+        prevDirtyRect = null;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -458,11 +489,30 @@ export function AmbientPaperBackdrop() {
 
       drawParticleGroup(particleLayers.far, sec, dt, scrollDelta, fieldActive);
 
-      if (fieldActive && fieldCtx) {
-        ctx.globalAlpha = 1;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(fieldCanvas, 0, 0, width, height);
+      if (fieldActive && activeDirtyRect && fieldCtx) {
+        const drawRect = computeFieldDrawRect(
+          activeDirtyRect,
+          paperField.cols,
+          paperField.rows,
+          width,
+          height,
+        );
+        if (drawRect.sw > 0 && drawRect.sh > 0) {
+          ctx.globalAlpha = 1;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(
+            fieldCanvas,
+            drawRect.sx,
+            drawRect.sy,
+            drawRect.sw,
+            drawRect.sh,
+            drawRect.dx,
+            drawRect.dy,
+            drawRect.dw,
+            drawRect.dh,
+          );
+        }
       }
 
       drawParticleGroup(particleLayers.near, sec, dt, scrollDelta, fieldActive);
