@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import {
   formatKwh,
   formatMonthsList,
@@ -8,9 +8,10 @@ import {
   getRegionCompactLabel,
 } from '../lib/format';
 import type { CalculationMode, RankedProvinceResult } from '../lib/tariff-calc';
+import { keepDialogTab, useModalDialog } from '../lib/useModalDialog';
 
 interface ProvinceDrawerProps {
-  item: RankedProvinceResult | null;
+  item: RankedProvinceResult;
   nationalYearbook2023: number;
   monthlyKwh: number;
   mode: CalculationMode;
@@ -32,23 +33,9 @@ export function ProvinceDrawer({
   onSelectAsMine,
   onSelectRegion,
 }: ProvinceDrawerProps) {
-  useEffect(() => {
-    if (!item) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [item, onClose]);
-
-  if (!item) {
-    return null;
-  }
-
+  const dialogRef = useModalDialog();
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const backdropStarted = useRef(false);
   const { province, region } = item;
   const maxYearbook = Math.max(
     nationalYearbook2023,
@@ -57,22 +44,23 @@ export function ProvinceDrawer({
   );
 
   return (
-    <div
-      className="drawer-backdrop"
-      role="presentation"
+    <dialog
+      ref={dialogRef}
+      className="drawer-dialog"
+      data-lock-page
+      aria-label={`${province.province}居民电价详情与官方来源`}
+      data-testid="province-drawer"
+      onKeyDown={keepDialogTab}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onPointerDown={(event) => { backdropStarted.current = event.target === event.currentTarget; }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
+        if (backdropStarted.current && event.target === event.currentTarget) onClose();
       }}
     >
-      <aside
-        className="drawer-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${province.province}居民电价详情与官方来源`}
-        data-testid="province-drawer"
-      >
+      <div className="drawer-panel">
         <div className="drawer-header">
           <div>
             <div className="drawer-kicker">
@@ -87,6 +75,7 @@ export function ProvinceDrawer({
           </div>
           <button
             type="button"
+            ref={closeRef}
             className="drawer-close-btn"
             aria-label="关闭详情抽屉"
             onClick={onClose}
@@ -95,7 +84,7 @@ export function ProvinceDrawer({
           </button>
         </div>
 
-        <div className="drawer-body">
+        <div className="drawer-body" role="region" aria-label="电价详情" tabIndex={0}>
           <div className="drawer-snapshot">
             <div className="drawer-snapshot-main tnum">
               <div className="drawer-snapshot-label">
@@ -110,7 +99,10 @@ export function ProvinceDrawer({
               <button
                 type="button"
                 className="drawer-pin-btn"
-                onClick={() => onSelectAsMine(province.code)}
+                onClick={() => {
+                  closeRef.current?.focus({ preventScroll: true });
+                  onSelectAsMine(province.code);
+                }}
               >
                 在主图表中高亮此省
               </button>
@@ -273,7 +265,7 @@ export function ProvinceDrawer({
             </div>
           </section>
         </div>
-      </aside>
-    </div>
+      </div>
+    </dialog>
   );
 }

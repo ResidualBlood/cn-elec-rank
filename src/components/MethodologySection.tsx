@@ -6,7 +6,7 @@ interface MethodologySectionProps {
   sourcesExpanded: boolean;
   onToggleSources: () => void;
   onExpandSourcesAndScroll: () => void;
-  onOpenProvinceDetail: (code: string) => void;
+  onOpenProvinceDetail: (code: string, trigger: HTMLButtonElement) => void;
 }
 
 export function MethodologySection({
@@ -101,7 +101,7 @@ export function MethodologySection({
                       <button
                         type="button"
                         className="source-index-open-btn"
-                        onClick={() => onOpenProvinceDetail(prov.code)}
+                        onClick={(event) => onOpenProvinceDetail(prov.code, event.currentTarget)}
                       >
                         查看{prov.province}官方文件 →
                       </button>

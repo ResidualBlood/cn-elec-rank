@@ -7,6 +7,7 @@ const opening = require('./opening.cjs');
 const stories = require('./stories.cjs');
 const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
+const drawer = require('./drawer.cjs');
 const { checkNativeVisibility } = require('./visibility.cjs');
 
 const { values: options } = parseArgs({ options: {
@@ -79,8 +80,13 @@ const pickerTests = {
   'picker wide and price zones': check(picker.checkWide),
   'picker 320 and zero bills': check(picker.checkSmall),
 };
+const drawerTests = {
+  'drawer desktop': check(drawer.checkDrawerDesk),
+  'drawer touch': check(drawer.checkDrawerTouch),
+};
 const suites = {
-  all: { ...storyTests, ...openingTests, ...shareTests, ...paperTests, ...pickerTests },
+  all: { ...storyTests, ...openingTests, ...shareTests, ...paperTests, ...pickerTests, ...drawerTests },
+  drawer: drawerTests,
   picker: pickerTests,
   layout: { layouts: storyTests.layouts },
   opening: openingTests,

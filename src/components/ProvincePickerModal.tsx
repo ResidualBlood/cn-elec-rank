@@ -1,9 +1,10 @@
 import {
-  useId, useLayoutEffect, useMemo, useRef, useState,
+  useId, useMemo, useRef, useState,
   type KeyboardEvent, type PointerEvent,
 } from 'react';
 import { formatKwh, formatYuan, getModeLabel, getRegionCompactLabel } from '../lib/format';
 import type { CalculationMode, RankedProvinceResult } from '../lib/tariff-calc';
+import { keepDialogTab, useModalDialog } from '../lib/useModalDialog';
 import { ProvinceBillDistribution } from './ProvinceBillDistribution';
 import { matchesPickerQuery, normalizePickerQuery, PICKER_AREAS } from './province-picker-data';
 import './province-picker.css';
@@ -43,7 +44,7 @@ export function ProvincePickerModal({
   onClose,
 }: ProvincePickerModalProps) {
   const id = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogRef = useModalDialog();
   const searchRef = useRef<HTMLInputElement>(null);
   const directoryRef = useRef<HTMLDivElement>(null);
   const touchRef = useRef<TouchChoice | null>(null);
@@ -52,12 +53,6 @@ export function ProvincePickerModal({
   const [query, setQuery] = useState('');
   const [pointedCode, setPointedCode] = useState<string | null>(selectedProvinceCode);
   const [navigated, setNavigated] = useState(false);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
 
   const normalized = normalizePickerQuery(query);
   const groups = useMemo(() => PICKER_AREAS.map(([key, name]) => ({
@@ -80,20 +75,6 @@ export function ProvincePickerModal({
   function select(code: string): void {
     if (eligible.some(item => item.province.code === code)) {
       onSelect(code);
-    }
-  }
-
-  function onDialogKeyDown(event: KeyboardEvent<HTMLDialogElement>): void {
-    if (event.key !== 'Tab') return;
-    const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-picker-tab]:not(:disabled)'));
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (event.shiftKey && event.target === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && event.target === last) {
-      event.preventDefault();
-      first.focus();
     }
   }
 
@@ -179,10 +160,11 @@ export function ProvincePickerModal({
     <dialog
       ref={dialogRef}
       className="picker-dialog"
+      data-lock-page
       aria-labelledby={id + '-title'}
       aria-describedby={id + '-instructions'}
       data-testid="province-picker-modal"
-      onKeyDown={onDialogKeyDown}
+      onKeyDown={keepDialogTab}
       onCancel={(event) => {
         event.preventDefault();
         if (!composingRef.current) onClose();
@@ -195,7 +177,6 @@ export function ProvincePickerModal({
             type="button"
             className="picker-close"
             aria-label="关闭省份选择弹窗"
-            data-picker-tab
             onClick={onClose}
           >×</button>
           <div className="picker-search-wrap">
@@ -213,7 +194,6 @@ export function ProvincePickerModal({
               autoComplete="off"
               enterKeyHint="go"
               spellCheck={false}
-              data-picker-tab
               value={query}
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={() => { composingRef.current = false; }}
@@ -256,7 +236,6 @@ export function ProvincePickerModal({
               <button
                 type="button"
                 className="picker-confirm"
-                data-picker-tab
                 aria-label={`确认选择${preview.province.province}`}
                 onClick={() => select(preview.province.code)}
               >选{preview.province.province}</button>
@@ -289,7 +268,6 @@ export function ProvincePickerModal({
             aria-label="按大区选择省份"
             aria-activedescendant={previewCode && optionId(previewCode)}
             tabIndex={0}
-            data-picker-tab
             onKeyDown={navigate}
           >
             {groups.map(group => (

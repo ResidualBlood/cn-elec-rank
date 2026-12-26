@@ -38,6 +38,7 @@ import {
   type InsightAction,
 } from './lib/tariff-calc';
 import { buildShareUrl, parseUrlState, serializeUrlState } from './lib/url-state';
+import { useModalTrigger } from './lib/useModalDialog';
 import { prefersReducedMotion } from './lib/useScrollReveal';
 
 const QUICK_PROVINCES = ['JS', 'BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
@@ -141,8 +142,9 @@ export function App() {
   const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const pickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const compareTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const recordPickerTrigger = useModalTrigger(pickerMode !== null, compareTriggerRef);
+  const recordDrawerTrigger = useModalTrigger(drawerProvinceCode !== null);
   const currentKwhRef = useRef<number>(initialState.monthlyKwh);
   const targetKwhRef = useRef<number>(initialState.monthlyKwh);
   const tweenRafRef = useRef<number | null>(null);
@@ -492,18 +494,15 @@ export function App() {
   };
 
   function openProvincePicker(kind: 'select' | 'compare', trigger: HTMLButtonElement): void {
-    pickerTriggerRef.current = trigger;
+    recordPickerTrigger(trigger);
     curveIntro.stop();
     setPickerMode(kind);
   }
 
-  useLayoutEffect(() => {
-    const trigger = pickerTriggerRef.current;
-    if (!pickerMode && trigger) {
-      pickerTriggerRef.current = null;
-      (trigger.isConnected ? trigger : compareTriggerRef.current)?.focus({ preventScroll: true });
-    }
-  }, [pickerMode]);
+  function openProvinceDrawer(code: string, trigger: HTMLButtonElement): void {
+    recordDrawerTrigger(trigger);
+    setDrawerProvinceCode(code);
+  }
 
   const handleSelectPrimaryProvince = useCallback((code: string): void => {
     curveIntro.stop();
@@ -907,7 +906,7 @@ export function App() {
           onClearCompare={() => setCompareProvinceCode(null)}
           onOpenShareCard={handleOpenBillShare}
           onCopyShareLink={handleCopyShareLink}
-          onOpenProvinceDetail={setDrawerProvinceCode}
+          onOpenProvinceDetail={openProvinceDrawer}
           onApplyInsightAction={handleApplyInsightAction}
         />
 
@@ -925,7 +924,7 @@ export function App() {
           selectedProvinceCode={selectedProvince.code}
           monthlyKwh={monthlyKwh}
           mode={mode}
-          onOpenProvinceDetail={setDrawerProvinceCode}
+          onOpenProvinceDetail={openProvinceDrawer}
         />
 
         <MethodologySection
@@ -933,7 +932,7 @@ export function App() {
           sourcesExpanded={sourcesExpanded}
           onToggleSources={() => setSourcesExpanded((prev) => !prev)}
           onExpandSourcesAndScroll={handleExpandSourcesAndScroll}
-          onOpenProvinceDetail={setDrawerProvinceCode}
+          onOpenProvinceDetail={openProvinceDrawer}
         />
       </main>
 
@@ -957,16 +956,18 @@ export function App() {
         />
       )}
 
-      <ProvinceDrawer
-        item={drawerItem}
-        nationalYearbook2023={TARIFF_DATASET.yearbookSource.national2023}
-        monthlyKwh={monthlyKwh}
-        mode={mode}
-        isSelectedProvince={drawerItem?.province.code === selectedProvince.code}
-        onClose={() => setDrawerProvinceCode(null)}
-        onSelectAsMine={handleSelectPrimaryProvince}
-        onSelectRegion={handleSelectRegion}
-      />
+      {drawerItem && (
+        <ProvinceDrawer
+          item={drawerItem}
+          nationalYearbook2023={TARIFF_DATASET.yearbookSource.national2023}
+          monthlyKwh={monthlyKwh}
+          mode={mode}
+          isSelectedProvince={drawerItem.province.code === selectedProvince.code}
+          onClose={() => setDrawerProvinceCode(null)}
+          onSelectAsMine={handleSelectPrimaryProvince}
+          onSelectRegion={handleSelectRegion}
+        />
+      )}
 
       {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
 

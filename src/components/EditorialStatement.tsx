@@ -42,7 +42,7 @@ interface EditorialStatementProps {
   onClearCompare: () => void;
   onOpenShareCard: () => void;
   onCopyShareLink: () => void;
-  onOpenProvinceDetail: (code: string) => void;
+  onOpenProvinceDetail: (code: string, trigger: HTMLButtonElement) => void;
   onApplyInsightAction: (action: InsightAction) => void;
 }
 
@@ -537,7 +537,7 @@ export function EditorialStatement({
                 type="button"
                 className="editorial-link-btn"
                 data-testid="open-selected-detail-btn"
-                onClick={() => onOpenProvinceDetail(selected.province.code)}
+                onClick={(event) => onOpenProvinceDetail(selected.province.code, event.currentTarget)}
               >
                 查看{selected.province.province}官方文件
               </button>

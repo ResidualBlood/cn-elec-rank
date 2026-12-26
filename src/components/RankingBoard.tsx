@@ -17,7 +17,7 @@ interface RankingBoardProps {
   selectedProvinceCode: string;
   monthlyKwh: number;
   mode: CalculationMode;
-  onOpenProvinceDetail: (code: string) => void;
+  onOpenProvinceDetail: (code: string, trigger: HTMLButtonElement) => void;
 }
 
 const FILTERS: Array<{ id: FilterType; label: string }> = [
@@ -296,7 +296,7 @@ export function RankingBoard({
                 data-province-code={item.province.code}
                 data-rank={item.rank}
                 className={`gallery-rank-row${isSelected ? ' gallery-rank-row-selected' : ''}`}
-                onClick={() => onOpenProvinceDetail(item.province.code)}
+                onClick={(event) => onOpenProvinceDetail(item.province.code, event.currentTarget)}
               >
                 <div className="gallery-col-identity">
                   <span className="gallery-rank-num tnum">
