@@ -16,7 +16,14 @@ import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
 import { buildStoryData } from './lib/story-charts';
-import { storyScenarioState, type StoryEntrySelection, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
+import {
+  storyScenarioState,
+  withStoryEntrySelection,
+  type StoryEntrySelection,
+  type StoryEntrySelections,
+  type StoryJumpTarget,
+  type StoryOrigin,
+} from './lib/story-state';
 import {
   clampKwh,
   formatPrice,
@@ -50,7 +57,7 @@ interface StoryReturn {
 
 interface StoryHistoryState {
   storyReturn?: StoryReturn | null;
-  storySelection?: StoryEntrySelection;
+  storySelections?: StoryEntrySelections;
 }
 
 function easeOutCubic(progress: number): number {
@@ -124,8 +131,8 @@ export function App() {
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
   const [shareCard, setShareCard] = useState<ShareImage | null>(null);
   const [storyReturn, setStoryReturn] = useState<StoryReturn | null>(null);
-  const [storySelection, setStorySelection] = useState<StoryEntrySelection | null>(() =>
-    (window.history.state as StoryHistoryState | null)?.storySelection ?? null);
+  const [storySelections, setStorySelections] = useState<StoryEntrySelections | null>(() =>
+    (window.history.state as StoryHistoryState | null)?.storySelections ?? null);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
   const [hasDraggedCurve, setHasDraggedCurve] = useState(false);
@@ -359,7 +366,7 @@ export function App() {
       previewAnchorRef.current = null;
       return positionShareAnchor(chapter, prefersReducedMotion() ? 'instant' : 'smooth');
     }
-  }, [storySelection]);
+  }, [storySelections]);
 
   useLayoutEffect(() => {
     if (!storyReturn) {
@@ -381,12 +388,17 @@ export function App() {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
       const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as StoryHistoryState;
+      const selections = restoredStory
+        ? withStoryEntrySelection(entryState.storySelections, restoredStory.origin)
+        : { ...entryState.storySelections };
       previewAnchorRef.current = null;
       setShareCard(null);
       setStoryReturn(restoredStory ?? null);
-      setStorySelection(entryState.storySelection ?? null);
+      setStorySelections(selections);
+      if (restoredStory || !entryState.storySelections) {
+        window.history.replaceState({ ...entryState, storySelections: selections }, '');
+      }
       if (restoredStory) {
-        window.history.replaceState(entryState, '');
         setHasDraggedCurve(restoredStory.explored);
       }
       if (!restoredStory && window.location.search === lastSyncedSearchRef.current) {
@@ -541,31 +553,33 @@ export function App() {
     const { pathname, search, hash } = window.location;
     const query = serializeUrlState(urlStatePayload, provinces);
     const chapterHash = `#${origin.chapter}`;
+    const entryState = window.history.state as StoryHistoryState | null;
+    const selections = withStoryEntrySelection(hash === chapterHash ? entryState?.storySelections : undefined, origin);
     if (urlSyncTimerRef.current !== null) {
       window.clearTimeout(urlSyncTimerRef.current);
       urlSyncTimerRef.current = null;
     }
     if (hash === chapterHash) {
       window.history.replaceState(
-        { ...window.history.state, storyReturn: null, storySelection: origin },
+        { ...entryState, storyReturn: null, storySelections: selections },
         '', `${pathname}${query}${chapterHash}`,
       );
     } else {
       if (query !== search) {
         window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
       }
-      window.history.pushState({ storySelection: origin }, '', `${pathname}${query}${chapterHash}`);
+      window.history.pushState({ storySelections: selections }, '', `${pathname}${query}${chapterHash}`);
     }
     lastSyncedSearchRef.current = query;
     previewAnchorRef.current = origin.chapter;
     setStoryReturn(null);
-    setStorySelection({ ...origin });
+    setStorySelections(selections);
   }, [curveIntro, provinces, urlStatePayload]);
 
   const handleStorySelectionChange = useCallback((selection: StoryEntrySelection): void => {
-    if (window.location.hash === `#${selection.chapter}`) {
-      window.history.replaceState({ ...window.history.state, storySelection: selection }, '');
-    }
+    const entryState = window.history.state as StoryHistoryState | null;
+    const selections = withStoryEntrySelection(entryState?.storySelections, selection);
+    window.history.replaceState({ ...entryState, storySelections: selections }, '');
   }, []);
 
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
@@ -589,13 +603,13 @@ export function App() {
         '',
         `${pathname}${previousQuery}${hash}`,
       );
-      window.history.pushState(null, '', `${pathname}${query}#statement`);
+      window.history.pushState({ storySelections: {} }, '', `${pathname}${query}#statement`);
       lastSyncedSearchRef.current = query;
     } catch {
       lastSyncedSearchRef.current = window.location.search;
     }
     setStoryReturn(null);
-    setStorySelection(null);
+    setStorySelections({});
     storyBillPendingRef.current = true;
     setSelectedProvinceCode(scenario.provinceCode);
     setSelectedRegions(scenario.selectedRegions);
@@ -882,7 +896,7 @@ export function App() {
         <StoryChapters
           provinces={provinces}
           data={storyData}
-          returnOrigin={storyReturn?.origin ?? storySelection}
+          entrySelections={storySelections}
           onSelectionChange={handleStorySelectionChange}
           onViewBill={handleStoryViewBill}
           onShare={setShareCard}

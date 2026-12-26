@@ -17,6 +17,19 @@ export type StoryOrigin =
 
 export type StoryEntrySelection = StoryOrigin | { chapter: StoryChapterId; selection: null };
 
+export interface StoryEntrySelections {
+  'story-reversal'?: StorySelection<ReversalStoryFocus> | null;
+  'story-reverse-tier'?: StorySelection<FlowStoryFocus> | null;
+  'story-subregions'?: StorySelection | null;
+}
+
+export function withStoryEntrySelection(
+  selections: StoryEntrySelections | undefined,
+  entry: StoryEntrySelection,
+): StoryEntrySelections {
+  return { ...selections, [entry.chapter]: entry.selection };
+}
+
 export interface StoryJumpTarget {
   provinceCode: string;
   regionId?: string;

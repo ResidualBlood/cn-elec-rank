@@ -45,11 +45,21 @@ async function checkChapters(browser, base) {
       await page.waitForURL('**#statement');
       await page.waitForFunction((bill) => document.querySelector('[data-testid="hero-monthly-bill"]').textContent.includes(bill), item.bill);
       assert.equal(new URL(page.url()).hash, '#statement');
+      if (item.code === 'GD') assert.equal(new URL(page.url()).searchParams.get('r'), 'GD:gd-9');
       await page.goBack();
       await page.waitForFunction(id => document.activeElement?.id === id, await billButton.getAttribute('id'));
       assert.equal(new URL(page.url()).search, '?p=JS&k=600');
       const restored = await metric(billButton);
       assert.ok(Math.abs(restored.top - position.top) <= 2, JSON.stringify({ restored, position }));
+      if (item.mode) {
+        await page.goForward();
+        await page.waitForURL('**#statement');
+        assert.equal(new URL(page.url()).searchParams.get('m'), item.mode);
+        await page.getByTestId('hero-monthly-bill').filter({ hasText: item.bill }).waitFor();
+        await page.goBack();
+        assert.equal(new URL(page.url()).search, '?p=JS&k=600');
+        await detail.getByRole('button', { name: '用此条件看账单' }).waitFor();
+      }
     }
     await detail.getByRole('button', { name: '收起本段说明' }).tap();
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
@@ -210,6 +220,9 @@ async function checkStoryEntryDefaults(browser, base) {
   await page.goForward();
   await page.goForward();
   await page.waitForURL('**p=QH&k=400#story-reversal');
+  assert.equal(await detail.count(), 0);
+  await page.reload();
+  await page.getByTestId('curve-current-reading').waitFor();
   assert.equal(await detail.count(), 0);
   await run.close();
 }

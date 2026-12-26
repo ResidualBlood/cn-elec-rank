@@ -26,6 +26,7 @@ import {
   type ReversalStoryFocus,
   type StoryChapterId,
   type StoryEntrySelection,
+  type StoryEntrySelections,
   type StoryJumpTarget,
   type StoryOrigin,
   type StorySelection,
@@ -39,7 +40,7 @@ import './story-interactions.css';
 interface StoryChaptersProps {
   provinces: readonly ProvinceTariff[];
   data: ReturnType<typeof buildStoryData>;
-  returnOrigin: StoryEntrySelection | null;
+  entrySelections: StoryEntrySelections | null;
   onSelectionChange: (selection: StoryEntrySelection) => void;
   onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin) => void;
   onShare: (card: ShareImage) => void;
@@ -94,7 +95,7 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, data, returnOrigin, onSelectionChange, onViewBill, onShare }: StoryChaptersProps) {
+export function StoryChapters({ provinces, data, entrySelections, onSelectionChange, onViewBill, onShare }: StoryChaptersProps) {
   const act1Ref = useRef<HTMLDivElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
@@ -137,20 +138,25 @@ export function StoryChapters({ provinces, data, returnOrigin, onSelectionChange
     onSelectionChange({ chapter: 'story-reversal', selection }));
   const flow = useStoryDisclosure<FlowStoryFocus>(initialFlow, (selection) =>
     onSelectionChange({ chapter: 'story-reverse-tier', selection }));
-  const bars = useStoryDisclosure(initialBar?.key ?? null, (selection) =>
+  const initialBarKey = initialBar?.key ?? null;
+  const bars = useStoryDisclosure(initialBarKey, (selection) =>
     onSelectionChange({ chapter: 'story-subregions', selection }), 'chart');
   const { restore: restoreReversal } = reversal;
   const { restore: restoreFlow } = flow;
   const { restore: restoreBar } = bars;
   useLayoutEffect(() => {
-    if (returnOrigin?.chapter === 'story-reversal') {
-      restoreReversal(returnOrigin.selection);
-    } else if (returnOrigin?.chapter === 'story-reverse-tier') {
-      restoreFlow(returnOrigin.selection);
-    } else if (returnOrigin?.chapter === 'story-subregions') {
-      restoreBar(returnOrigin.selection);
+    if (entrySelections) {
+      restoreReversal(entrySelections['story-reversal'] ?? null);
+      restoreFlow(entrySelections['story-reverse-tier'] ?? null);
+      restoreBar(entrySelections['story-subregions'] ?? null);
+    } else if (initialReversal) {
+      onSelectionChange({ chapter: 'story-reversal', selection: { key: initialReversal, placement: 'text' } });
+    } else if (initialFlow) {
+      onSelectionChange({ chapter: 'story-reverse-tier', selection: { key: initialFlow, placement: 'text' } });
+    } else if (initialBarKey) {
+      onSelectionChange({ chapter: 'story-subregions', selection: { key: initialBarKey, placement: 'chart' } });
     }
-  }, [returnOrigin, restoreReversal, restoreFlow, restoreBar]);
+  }, [entrySelections, initialReversal, initialFlow, initialBarKey, onSelectionChange, restoreReversal, restoreFlow, restoreBar]);
   const act1Focus = reversal.selection?.key ?? null;
   const act2Focus = flow.selection?.key ?? null;
   const act3Focus = bars.selection?.key ?? null;
