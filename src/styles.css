@@ -461,6 +461,16 @@ input {
   transform: translate(2.97em, -1.08em) scale(0.6);
 }
 
+@media (min-width: 1080px) {
+  [data-curve-demo-compact="true"] .hero-title-line:first-child {
+    transform: scale(0.6);
+  }
+
+  [data-curve-demo-compact="true"] .hero-title-line:last-child {
+    transform: translate(2.97em, -1.08em) scale(0.6);
+  }
+}
+
 .curve-stage-wrap {
   position: relative;
   width: 100%;
@@ -543,6 +553,11 @@ input {
   color: var(--ink-muted);
 }
 
+.curve-demo-label {
+  color: var(--vermilion);
+  font-weight: 600;
+}
+
 .curve-current-usage,
 .curve-current-price {
   font-size: 13px;
@@ -602,7 +617,7 @@ input {
 
 .curve-canvas:focus-visible {
   outline: 2px solid var(--vermilion);
-  outline-offset: 6px;
+  outline-offset: -3px;
   border-radius: 8px;
 }
 

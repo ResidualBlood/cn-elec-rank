@@ -3,22 +3,21 @@ import { AmbientPaperBackdrop } from './components/AmbientPaperBackdrop';
 import { ChapterRuler } from './components/ChapterRuler';
 import { EditorialStatement } from './components/EditorialStatement';
 import { MethodologySection } from './components/MethodologySection';
+import { HeroKwhPresets, HeroLiveSentence, OpeningCurve } from './components/OpeningCurve';
 import { ProvinceDrawer } from './components/ProvinceDrawer';
 import { ProvincePickerModal } from './components/ProvincePickerModal';
 import { RankingBoard } from './components/RankingBoard';
 import { ShareCardModal } from './components/ShareCardModal';
 import { StoryChapters } from './components/StoryChapters';
-import { TariffCurveStage } from './components/TariffCurveStage';
 import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
+import { canPlayCurveIntro, createCurveIntro } from './lib/curve-intro';
 import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
 import { storyScenarioState, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
 import {
   clampKwh,
-  formatKwh,
   formatPrice,
-  formatProvinceWithRegion,
   getRegionCompactLabel,
 } from './lib/format';
 import {
@@ -33,7 +32,6 @@ import { buildShareUrl, parseUrlState, serializeUrlState } from './lib/url-state
 import { prefersReducedMotion } from './lib/useScrollReveal';
 
 const QUICK_PROVINCES = ['JS', 'BJ', 'SH', 'GD', 'HI', 'HA', 'SC', 'XZ', 'QH', 'XJ'];
-const QUICK_KWH = [150, 240, 300, 400, 600];
 const KWH_TWEEN_DURATION_MS = 360;
 const SEASON_OPTIONS: Array<{ value: CalculationMode; label: string }> = [
   { value: 'annual_avg', label: '全年均摊' },
@@ -96,6 +94,11 @@ export function App() {
       ),
     [provinces],
   );
+  const [curveIntro] = useState(() => createCurveIntro(
+    canPlayCurveIntro(),
+    initialState.monthlyKwh,
+    (kwh) => rankProvinces(provinces, kwh, initialState.mode, initialState.selectedRegions),
+  ));
 
   const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>(
     initialState.provinceCode,
@@ -213,6 +216,7 @@ export function App() {
 
   const setKwhImmediate = useCallback(
     (nextKwh: number): void => {
+      curveIntro.stop();
       cancelKwhTween();
       const clamped = clampKwh(nextKwh);
       currentKwhRef.current = clamped;
@@ -220,11 +224,12 @@ export function App() {
       setTargetKwh(clamped);
       setMonthlyKwh(clamped);
     },
-    [cancelKwhTween],
+    [cancelKwhTween, curveIntro],
   );
 
   const animateKwhTo = useCallback(
     (nextKwh: number): void => {
+      curveIntro.stop();
       cancelKwhTween();
       const destination = clampKwh(nextKwh);
       targetKwhRef.current = destination;
@@ -259,7 +264,7 @@ export function App() {
       };
       tweenRafRef.current = window.requestAnimationFrame(step);
     },
-    [cancelKwhTween],
+    [cancelKwhTween, curveIntro],
   );
 
   useEffect(() => cancelKwhTween, [cancelKwhTween]);
@@ -428,11 +433,13 @@ export function App() {
   }, [isCurveDragging, isKwhTweening, provinces, urlStatePayload]);
 
   const handleCopyShareLink = useCallback(async (): Promise<void> => {
+    curveIntro.stop();
     const copied = await copyShareText(shareUrl);
     showToast(copied ? '已复制当前对比链接' : '复制不可用，可在分享卡片中手动复制链接');
-  }, [shareUrl, showToast]);
+  }, [curveIntro, shareUrl, showToast]);
 
   const handleOpenBillShare = (): void => {
+    curveIntro.stop();
     const shareKwh = settleKwhTween() ?? monthlyKwh;
     const settled = shareKwh === monthlyKwh;
     const shareRanked = settled ? ranked : rankProvinces(provinces, shareKwh, mode, selectedRegions);
@@ -452,9 +459,10 @@ export function App() {
   };
 
   const handleSelectPrimaryProvince = useCallback((code: string): void => {
+    curveIntro.stop();
     setSelectedProvinceCode(code);
     setCompareProvinceCode((prev) => (prev === code ? null : prev));
-  }, []);
+  }, [curveIntro]);
 
   const drawerItem = useMemo(
     () =>
@@ -546,12 +554,6 @@ export function App() {
 
   const topProvince = ranked[0];
   const bottomProvince = ranked[ranked.length - 1];
-  const isAllTied = Math.abs(topProvince.monthlyBill - bottomProvince.monthlyBill) < 1e-9;
-  const moreExpensiveCount = ranked.filter((item) => item.rank < selectedResult.rank).length;
-  const selectedDisplayName = formatProvinceWithRegion(
-    selectedResult.province.province,
-    selectedResult.region,
-  );
   const ref3PersonKwh = calcThreePersonReferenceKwh(selectedProvince.yearbookPerCapita2023);
   const leadInsight = insights[0];
 
@@ -622,60 +624,29 @@ export function App() {
           aria-label="31 省电价折线互动舞台"
           data-curve-explored={hasDraggedCurve}
         >
-          <div className="hero-fullbleed-canvas">
-            <div className="hero-editorial-head">
-              <p className="editorial-kicker">
-                2026 年 12 月 · 31 省发改委与电网官方文件核验
-              </p>
-              <h1 className="hero-display-title">
-                <span className="hero-title-line">同样用电，</span>
-                <span className="hero-title-line">哪里更贵？</span>
-              </h1>
-            </div>
-
-            <TariffCurveStage
-              provinces={provinces}
-              selectedRegions={selectedRegions}
-              selectedResult={selectedResult}
-              compareResult={compareResult}
-              monthlyKwh={monthlyKwh}
-              explored={hasDraggedCurve}
-              mode={mode}
-              onChangeKwh={setKwhImmediate}
-              onSelectProvince={handleSelectPrimaryProvince}
-              onDraggingChange={(dragging) => {
-                setIsCurveDragging(dragging);
-                if (dragging) {
-                  setHasDraggedCurve(true);
-                }
-              }}
-            />
-          </div>
+          <OpeningCurve
+            intro={curveIntro}
+            provinces={provinces}
+            selectedRegions={selectedRegions}
+            selectedResult={selectedResult}
+            compareResult={compareResult}
+            monthlyKwh={monthlyKwh}
+            explored={hasDraggedCurve}
+            mode={mode}
+            onChangeKwh={setKwhImmediate}
+            onSelectProvince={handleSelectPrimaryProvince}
+            onDraggingChange={(dragging) => {
+              setIsCurveDragging(dragging);
+              if (dragging) {
+                setHasDraggedCurve(true);
+              }
+            }}
+          />
 
           <div className="hero-controls-shell">
             <div className="hero-controls-strip">
               <div className="hero-controls-left">
-                <p className="hero-live-sentence" data-testid="hero-live-sentence">
-                  {isAllTied ? (
-                    <>
-                      每月 <span className="hero-live-num tnum">0</span> 度电，31 省同为{' '}
-                      <span className="hero-live-num tnum">¥0.00</span>，暂无排名差异。
-                    </>
-                  ) : (
-                    <>
-                      <span className="hero-live-clause">
-                        每月用{' '}
-                        <span className="hero-live-num tnum">{formatKwh(monthlyKwh)}</span>{' '}
-                        度电，
-                      </span>
-                      <span className="hero-live-clause">
-                        31 省里有{' '}
-                        <span className="hero-live-num tnum">{moreExpensiveCount}</span> 个省比
-                        <span className="hero-live-prov">{selectedDisplayName}</span>更贵。
-                      </span>
-                    </>
-                  )}
-                </p>
+                <HeroLiveSentence intro={curveIntro} ranked={ranked} selected={selectedResult} monthlyKwh={monthlyKwh} />
 
                 <div className="hero-province-bar">
                   <button
@@ -823,20 +794,7 @@ export function App() {
                   </button>
                 </div>
 
-                <div className="hero-kwh-presets" aria-label="快捷电量刻度">
-                  <span className="kwh-presets-label">快捷刻度</span>
-                  {QUICK_KWH.map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      data-kwh-preset={val}
-                      className={`kwh-preset-pill tnum${targetKwh === val ? ' kwh-preset-pill-active' : ''}`}
-                      onClick={() => animateKwhTo(val)}
-                    >
-                      {val}°
-                    </button>
-                  ))}
-                </div>
+                <HeroKwhPresets intro={curveIntro} targetKwh={targetKwh} onSelect={animateKwhTo} />
               </div>
             </div>
           </div>
