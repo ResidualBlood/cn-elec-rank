@@ -2840,7 +2840,7 @@ input {
   }
 
   .hero-controls-strip {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
   }
 
@@ -2944,6 +2944,7 @@ input {
     min-width: 0;
     overflow-x: auto;
     padding: 2px 2px 4px;
+    scrollbar-color: var(--hairline-strong) transparent;
     scrollbar-width: thin;
   }
 
