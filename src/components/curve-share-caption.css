@@ -27,3 +27,9 @@
   color: var(--vermilion);
   text-decoration-color: currentColor;
 }
+
+@media (max-width: 360px) {
+  .curve-share-caption .hero-live-sentence {
+    font-size: 16px;
+  }
+}

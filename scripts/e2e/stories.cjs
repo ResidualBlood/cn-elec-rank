@@ -577,7 +577,7 @@ async function checkLayouts(browser, base) {
       const current = element.getBoundingClientRect();
       const shortcuts = [...document.querySelectorAll('[data-kwh-preset]')].map(el => Math.round(el.getBoundingClientRect().bottom));
       const storyLinkBottom = Math.round(element.querySelector('a').getBoundingClientRect().bottom);
-      const essential = ['.hero-live-sentence', '.ink-province-btn', '.story-preview-link', '.story-preview-go'].map(selector => {
+      const essential = ['.hero-live-sentence', '.curve-share-trigger', '.ink-province-btn', '.story-preview-link', '.story-preview-go'].map(selector => {
         const rect = document.querySelector(selector).getBoundingClientRect();
         const range = document.createRange();
         range.selectNodeContents(document.querySelector(selector));
@@ -586,7 +586,7 @@ async function checkLayouts(browser, base) {
       });
       return { size: [innerWidth, innerHeight], essential, provinceBottom: Math.round(province.bottom), railTop: Math.round(current.top), railBottom: Math.round(current.bottom), storyLinkBottom, overflow: element.scrollWidth - element.clientWidth, shortcuts };
     });
-    assert.ok(current.provinceBottom <= viewport.height);
+    assert.ok(current.provinceBottom <= viewport.height, JSON.stringify(current));
     assert.ok(current.overflow <= 1);
     assert.ok(current.essential.every(({ left, right }) => left >= 0 && right <= viewport.width), JSON.stringify(current));
     if (viewport.width === 393) {
