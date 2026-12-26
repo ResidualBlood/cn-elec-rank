@@ -36,6 +36,19 @@ interface ShareCardModalProps {
 interface PreparedImage {
   src: string;
   blob: Blob;
+  shareData: ShareData | null;
+}
+
+function getPngShareData(blob: Blob, fileName: string): ShareData | null {
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+    return null;
+  }
+  const data = { files: [new File([blob], fileName, { type: blob.type })] };
+  try {
+    return navigator.canShare(data) ? data : null;
+  } catch {
+    return null;
+  }
 }
 
 export function ShareCardModal({ card, onClose }: ShareCardModalProps) {
@@ -90,6 +103,8 @@ export function ShareCardModal({ card, onClose }: ShareCardModalProps) {
 
 function ShareImageContent({ card }: { card: ShareImage }) {
   const [image, setImage] = useState<PreparedImage | null>(null);
+  const [decodedSrc, setDecodedSrc] = useState('');
+  const [sharing, setSharing] = useState(false);
   const [qr, setQr] = useState('');
   const [renderFailed, setRenderFailed] = useState(false);
   const [status, setStatus] = useState('');
@@ -115,7 +130,7 @@ function ShareImageContent({ card }: { card: ShareImage }) {
           throw new Error('Cannot encode share PNG');
         }
         objectUrl = URL.createObjectURL(blob);
-        setImage({ src: objectUrl, blob });
+        setImage({ src: objectUrl, blob, shareData: getPngShareData(blob, card.fileName) });
       } catch {
         if (!cancelled) {
           setRenderFailed(true);
@@ -183,6 +198,26 @@ function ShareImageContent({ card }: { card: ShareImage }) {
     }
   };
 
+  const sharePng = async (): Promise<void> => {
+    if (!image?.shareData || sharing) {
+      return;
+    }
+    const action = beginAction();
+    setSharing(true);
+    try {
+      if (!navigator.canShare(image.shareData)) {
+        throw new Error('Cannot share PNG');
+      }
+      await navigator.share(image.shareData);
+    } catch (error) {
+      if (action === actionRef.current && !(error instanceof DOMException && error.name === 'AbortError')) {
+        setStatus('系统分享未能打开。可复制图片到聊天、下载 PNG 或长按海报保存。');
+      }
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="share-sheet-body">
       <div className="share-sheet-preview">
@@ -192,7 +227,8 @@ function ShareImageContent({ card }: { card: ShareImage }) {
             alt={card.alt}
             width={1080}
             height={1440}
-            className="share-sheet-image"
+            className={`share-sheet-image${decodedSrc === image.src ? ' share-sheet-image-ready' : ''}`}
+            onLoad={() => setDecodedSrc(image.src)}
             data-testid="share-card-image"
           />
         ) : (
@@ -202,7 +238,10 @@ function ShareImageContent({ card }: { card: ShareImage }) {
         )}
       </div>
       <div className="share-sheet-side">
-        <p className="share-sheet-longpress">手机上可长按图片保存</p>
+        <p className="share-sheet-instructions">
+          <span className="share-sheet-longpress">长按海报可保存。 </span>
+          复制图片或链接后，可粘贴到聊天。
+        </p>
         <div className="share-sheet-actions">
           <button type="button" className="primary-cta-btn" disabled={!image} onClick={() => void copyImage()}>
             复制图片
@@ -229,13 +268,23 @@ function ShareImageContent({ card }: { card: ShareImage }) {
           >
             复制文字摘要
           </button>
+          {image?.shareData && (
+            <button
+              type="button"
+              className="ghost-btn share-sheet-native"
+              disabled={sharing}
+              onClick={() => void sharePng()}
+            >
+              分享图片
+            </button>
+          )}
         </div>
-        {qr && (
-          <figure className="share-sheet-qr">
+        <figure className="share-sheet-qr">
+          {qr && (
             <img src={qr} alt="当前分享内容的二维码" width={172} height={172} data-testid="share-card-qr" />
-            <figcaption>扫码查看</figcaption>
-          </figure>
-        )}
+          )}
+          <figcaption>{qr ? '扫码或打开链接' : '打开链接'}回到{card.destination}，复现上方条件。</figcaption>
+        </figure>
         <p className="share-sheet-status" role="status">{status}</p>
         {manualText && (
           <label className="share-sheet-manual">

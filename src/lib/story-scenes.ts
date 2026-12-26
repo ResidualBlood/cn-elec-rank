@@ -5,10 +5,11 @@ import {
   type SubregionBarRow,
   type buildFlowData,
   type buildReversalData,
+  type buildStoryData,
   type buildSubregionData,
 } from './story-charts';
 import type { StoryShareContent } from './story-share-card';
-import type { FlowStoryFocus, ReversalStoryFocus, StoryJumpTarget } from './story-state';
+import type { FlowStoryFocus, ReversalStoryFocus, StoryJumpTarget, StoryOrigin } from './story-state';
 
 type ReversalData = ReturnType<typeof buildReversalData>;
 type FlowData = ReturnType<typeof buildFlowData>;
@@ -18,19 +19,65 @@ const ANNUAL_METHOD = '全年每月假定同一用量，按各省计价周期算
 const DEFAULT_REGIONS = '多价区省份按默认价区。';
 const BASE_TARIFF = '采用居民一户一表基础电价。';
 
+export function buildStoryPreviews(data: ReturnType<typeof buildStoryData>) {
+  const { reversal, flow, subregions } = data;
+  const tide = subregions.rows.find((row) => row.regionId === 'gd-9')!;
+  const shanghai = reversalScene(reversal, 'SH');
+  const qinghai = reversalScene(reversal, 'QH');
+  const tibet = flowScene(flow, 'XZ');
+  const guangdong = subregionScene(subregions, tide);
+  return [
+    {
+      label: '上海',
+      finding: [`上海从第 ${reversal.sh200.rank} 贵退到`, `第 ${reversal.sh400.rank} 贵`, ''],
+      tone: 'warm',
+      target: shanghai.target,
+      origin: { chapter: 'story-reversal', selection: { key: 'SH', placement: 'text' } },
+    },
+    {
+      label: '潮汕',
+      finding: ['潮汕月费 ', `¥${formatYuan(tide.bill200)}`, '，高于上海'],
+      tone: 'ochre',
+      target: guangdong.target,
+      origin: { chapter: 'story-subregions', selection: { key: tide.key, placement: 'text' } },
+    },
+    {
+      label: '西藏',
+      finding: ['西藏丰水期月费 ', `¥${formatYuan(flow.at400.xzBill)}`, ''],
+      tone: 'hydro',
+      target: tibet.target,
+      origin: { chapter: 'story-reverse-tier', selection: { key: 'XZ', placement: 'text' } },
+    },
+    {
+      label: '青海',
+      finding: ['青海 ', `¥${formatYuan(reversal.qh400.monthlyBill)}`, '，反超北京'],
+      tone: 'cool',
+      target: qinghai.target,
+      origin: { chapter: 'story-reversal', selection: { key: 'QH', placement: 'text' } },
+    },
+  ] satisfies {
+    label: string;
+    finding: [string, string, string];
+    tone: string;
+    target: StoryJumpTarget;
+    origin: StoryOrigin;
+  }[];
+}
+
 export function reversalScene(data: ReversalData, code: ReversalStoryFocus) {
   const top = code === 'SH';
   const { sh200, sh400, hi400, ha400, qh200, qh400, bj400 } = data;
   const facts = (top ? [sh400, hi400, ha400] : [qh400, bj400]).map((item) => ({
     label: item.province.province,
-    value: `¥${formatYuan(item.monthlyBill)} · 第 ${item.rank} 贵`,
+    value: `¥${formatYuan(item.monthlyBill)}`,
+    note: `第 ${item.rank} 贵`,
   }));
   return {
     target: { provinceCode: code, kwh: 400, mode: 'annual_avg' } satisfies StoryJumpTarget,
     title: top ? `400 度时，上海退至第 ${sh400.rank}` : '400 度时，青海反超北京',
     explanation: top
       ? `上海在 200 度时排第 ${sh200.rank}。用量提高后，海南和河南的高档价拉开了月费差距。`
-      : `青海在 200 度时排第 ${qh200.rank}。超过 ${data.qhUpTo1} 度后加价，达到 400 度时月费高于北京。`,
+      : `青海在 200 度时排第 ${qh200.rank}，首档为 ${formatPrice(data.qhTier1Price)} 元/度。超过 ${data.qhUpTo1} 度加 ${formatPrice(data.qhAdd2)} 元/度，超过 ${data.qhUpTo2} 度比首档加 ${formatPrice(data.qhAdd3)} 元/度。`,
     conclusion: top
       ? `上海 ¥${formatYuan(sh400.monthlyBill)}，海南 ¥${formatYuan(hi400.monthlyBill)}、河南 ¥${formatYuan(ha400.monthlyBill)} 居前二。`
       : `青海月费 ¥${formatYuan(qh400.monthlyBill)}，北京 ¥${formatYuan(bj400.monthlyBill)}。`,
@@ -53,6 +100,7 @@ export function reversalShareContent(data: ReversalData, focus: ReversalStoryFoc
     conclusion: details.conclusion,
     method: `${details.method}${BASE_TARIFF}`,
     url,
+    target: details.target,
     chart: {
       kind: 'curve',
       minPrice: data.yMin,
@@ -107,6 +155,7 @@ export function flowShareContent(data: FlowData, focus: FlowStoryFocus, url: str
     conclusion: details.conclusion,
     method: `${details.method}${BASE_TARIFF}`,
     url,
+    target: details.target,
     chart: {
       kind: 'curve',
       minPrice: data.minPrice,
@@ -164,6 +213,7 @@ export function subregionShareContent(data: SubregionData, row: SubregionBarRow,
     conclusion: details.conclusion,
     method: `${details.method}${BASE_TARIFF}`,
     url,
+    target: details.target,
     chart: {
       kind: 'bars',
       rows: data.rows.map((item) => ({ ...item, selected: item.key === row.key })),

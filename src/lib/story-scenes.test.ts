@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { TARIFF_DATASET } from './data';
-import { buildFlowData, buildReversalData, buildSubregionData } from './story-charts';
-import { flowScene, flowShareContent, reversalScene, reversalShareContent, subregionScene, subregionShareContent } from './story-scenes';
+import { buildFlowData, buildReversalData, buildStoryData, buildSubregionData } from './story-charts';
+import {
+  buildStoryPreviews,
+  flowScene,
+  flowShareContent,
+  reversalScene,
+  reversalShareContent,
+  subregionScene,
+  subregionShareContent,
+} from './story-scenes';
 import { createStoryShareImage } from './story-share-card';
 import { storyScenarioState, type StoryJumpTarget } from './story-state';
 import { rankProvinces } from './tariff-calc';
@@ -23,6 +31,22 @@ function shareScenario(target: StoryJumpTarget, chapter: string) {
 }
 
 describe('story share scenarios', () => {
+  it('keeps preview destinations and poster conditions tied to the selected chart scenarios', () => {
+    const entries = buildStoryPreviews(buildStoryData(provinces));
+    expect(entries.map(({ origin, target }) => [origin.chapter, origin.selection.key, target.kwh, target.mode]))
+      .toEqual([
+        ['story-reversal', 'SH', 400, 'annual_avg'],
+        ['story-subregions', 'GD-gd-9', 200, 'annual_avg'],
+        ['story-reverse-tier', 'XZ', 400, 'summer_jul'],
+        ['story-reversal', 'QH', 400, 'annual_avg'],
+      ]);
+    for (const entry of entries) {
+      const { bill } = shareScenario(entry.target, entry.origin.chapter);
+      expect(entry.finding.join('')).toContain(entry.label);
+      expect(entry.finding[1]).toContain(entry.label === '上海' ? String(bill.rank) : bill.monthlyBill.toFixed(2));
+    }
+  });
+
   it('shares the reversal chart with the same selected province, price, and 400-degree position', () => {
     const data = buildReversalData(provinces, byCode);
     for (const [code, expected] of [['SH', 253.8], ['QH', 205.84]] as const) {
@@ -41,6 +65,7 @@ describe('story share scenarios', () => {
       const card = createStoryShareImage(content);
       expect(card.url).toBe(url);
       expect(card.summary).toContain(scene.conclusion);
+      expect(card.subtitle).toContain('400 度/月');
     }
   });
 

@@ -1,6 +1,6 @@
 .share-sheet {
   box-sizing: border-box;
-  width: min(740px, calc(100% - 44px));
+  width: min(790px, calc(100% - 44px));
   max-width: none;
   max-height: calc(100dvh - 44px);
   padding: 0;
@@ -51,7 +51,7 @@
 
 .share-sheet-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 224px;
+  grid-template-columns: minmax(0, 1fr) 248px;
   align-items: center;
   gap: 24px;
   padding: 20px 24px 24px;
@@ -79,6 +79,24 @@
   -webkit-touch-callout: default;
 }
 
+.share-sheet-image-ready {
+  animation: share-paper-rise 440ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes share-paper-rise {
+  from {
+    opacity: 0.42;
+    transform: translateY(18px) scale(0.975);
+    clip-path: inset(10% 0 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0);
+  }
+}
+
 .share-sheet-placeholder {
   display: grid;
   align-content: center;
@@ -100,6 +118,15 @@
   display: none;
 }
 
+.share-sheet-instructions,
+.share-sheet-status,
+.share-sheet-manual {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 .share-sheet-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -117,8 +144,8 @@
   white-space: normal;
 }
 
-.share-sheet-actions :is(.primary-cta-btn, .share-sheet-copy-summary) {
-  grid-column: 1 / -1;
+.share-sheet-actions .share-sheet-native {
+  display: none;
 }
 
 .share-sheet-actions :disabled {
@@ -145,16 +172,11 @@
   image-rendering: pixelated;
 }
 
-.share-sheet-status,
-.share-sheet-manual {
-  margin: 0;
-  color: var(--ink-secondary);
-  font-size: 13px;
-  line-height: 1.65;
-}
-
 .share-sheet-status:empty {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }
 
 .share-sheet-status {
@@ -175,43 +197,68 @@
 
 @media (max-width: 620px) {
   .share-sheet {
-    width: calc(100% - 20px);
-    max-height: calc(100dvh - 20px);
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    scroll-padding-top: 96px;
   }
 
   .share-sheet-header {
-    padding: 10px 14px;
+    padding: max(10px, env(safe-area-inset-top)) 14px 10px;
   }
 
   .share-sheet-body {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    padding: 12px 14px 16px;
+    padding: 10px 14px max(16px, env(safe-area-inset-bottom));
   }
 
   .share-sheet-image,
   .share-sheet-placeholder {
-    width: min(100%, 320px, 40dvh);
+    width: min(100%, 360px);
   }
 
   .share-sheet-side {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(106px, 35vw, 146px);
+    grid-template-columns: minmax(0, 1fr) clamp(108px, 34vw, 160px);
     align-items: start;
     gap: 8px 12px;
   }
 
-  .share-sheet-longpress {
-    display: block;
+  .share-sheet-instructions {
     grid-column: 1 / -1;
-    margin: 0;
-    color: var(--ink-secondary);
-    font-size: 13px;
+    font-size: 14px;
     text-align: center;
+  }
+
+  .share-sheet-qr figcaption {
+    font-size: 14px;
+    line-height: 1.45;
   }
 
   .share-sheet-status,
   .share-sheet-manual {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 620px), (pointer: coarse) {
+  .share-sheet-longpress {
+    display: inline;
+  }
+
+  .share-sheet-actions .share-sheet-native {
+    display: grid;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-sheet-image-ready {
+    animation: none;
   }
 }

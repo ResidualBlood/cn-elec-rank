@@ -3,13 +3,11 @@ import { resolveCalloutLayout } from '../lib/curve-data';
 import { formatKwh, formatPrice, formatYuan } from '../lib/format';
 import type { ShareImage } from '../lib/share-image';
 import {
-  buildFlowData,
-  buildReversalData,
-  buildSubregionData,
   getFlowPoint,
   FLOW_MAX_KWH,
   REVERSAL_CODES,
   REVERSAL_MAX_KWH,
+  type buildStoryData,
   type SubregionBarRow,
 } from '../lib/story-charts';
 import {
@@ -39,6 +37,7 @@ import './story-interactions.css';
 
 interface StoryChaptersProps {
   provinces: readonly ProvinceTariff[];
+  data: ReturnType<typeof buildStoryData>;
   returnOrigin: StoryOrigin | null;
   onViewBill: (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin) => void;
   onShare: (card: ShareImage) => void;
@@ -93,7 +92,7 @@ function createFlowParticles(): FlowParticle[] {
   return particles;
 }
 
-export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: StoryChaptersProps) {
+export function StoryChapters({ provinces, data, returnOrigin, onViewBill, onShare }: StoryChaptersProps) {
   const act1Ref = useRef<HTMLDivElement | null>(null);
   const act2Ref = useRef<HTMLDivElement | null>(null);
   const act3Ref = useRef<HTMLDivElement | null>(null);
@@ -107,28 +106,7 @@ export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: 
   const flowWrapRef = useRef<HTMLDivElement | null>(null);
   const flowRedrawRef = useRef<(() => void) | null>(null);
 
-  const provincesByCode = useMemo(() => {
-    const map = new Map<string, ProvinceTariff>();
-    for (const p of provinces) {
-      map.set(p.code, p);
-    }
-    return map;
-  }, [provinces]);
-
-  const act1Data = useMemo(
-    () => buildReversalData(provinces, provincesByCode),
-    [provinces, provincesByCode],
-  );
-
-  const act2Data = useMemo(
-    () => buildFlowData(provinces, provincesByCode),
-    [provinces, provincesByCode],
-  );
-
-  const act3Data = useMemo(
-    () => buildSubregionData(provincesByCode),
-    [provincesByCode],
-  );
+  const { provincesByCode, reversal: act1Data, flow: act2Data, subregions: act3Data } = data;
 
   const [landing] = useState(() => ({
     hash: window.location.hash,
@@ -582,7 +560,7 @@ export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: 
 
   const act1SvgW = 640;
   const act1SvgH = 350;
-  const act1Pad = { left: 48, right: 64, top: 28, bottom: 38 };
+  const act1Pad = { left: 56, right: 64, top: 28, bottom: 38 };
   const act1PlotW = act1SvgW - act1Pad.left - act1Pad.right;
   const act1PlotH = act1SvgH - act1Pad.top - act1Pad.bottom;
   const act1X = (kwh: number): number =>
@@ -686,44 +664,32 @@ export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: 
               <p>
                 每月 <span className="editorial-num tnum">200</span> 度时，上海以{' '}
                 <span className="editorial-num tnum">¥{formatYuan(act1Data.sh200.monthlyBill)}</span>{' '}
-                排全国第 <span className="editorial-num tnum">{act1Data.sh200.rank}</span>，青海以{' '}
+                排第 {act1Data.sh200.rank} 贵，青海以{' '}
                 <span className="editorial-num tnum">¥{formatYuan(act1Data.qh200.monthlyBill)}</span>{' '}
-                垫底第 <span className="editorial-num tnum">{act1Data.qh200.rank}</span>。
+                排第 {act1Data.qh200.rank} 贵。
               </p>
               <p>
-                进入中高用电区后，海南与河南因更窄的第一档和陡峭的二三档接连登顶，到{' '}
-                <span className="editorial-num tnum">400</span> 度时{' '}
+                到 <span className="editorial-num tnum">400</span> 度，海南、河南升到前二，{' '}
                 <button
                   type="button"
                   className="story-inline-trigger"
                   data-testid="story-jump-sh-400"
                   {...reversal.trigger('SH')}
                 >
-                  上海退至第 {act1Data.sh400.rank}（¥{formatYuan(act1Data.sh400.monthlyBill)}）
+                  上海退至第 {act1Data.sh400.rank}
                 </button>
-                ，海南（<span className="editorial-num tnum">¥{formatYuan(act1Data.hi400.monthlyBill)}</span>）与河南（
-                <span className="editorial-num tnum">¥{formatYuan(act1Data.ha400.monthlyBill)}</span>）包揽前二。
-              </p>
-              {act1Focus === 'SH' && reversalDetails('SH')}
-              <p>
-                低价阵营同样洗牌：青海第一档仅{' '}
-                <span className="editorial-num tnum">{act1Data.qhUpTo1}</span> 度（
-                <span className="editorial-num tnum">{formatPrice(act1Data.qhTier1Price)}</span>{' '}
-                元/度），超过 <span className="editorial-num tnum">{act1Data.qhUpTo1}</span> 度加价{' '}
-                <span className="editorial-num tnum">{formatPrice(act1Data.qhAdd2)}</span> 元、超过{' '}
-                <span className="editorial-num tnum">{act1Data.qhUpTo2}</span> 度比首档加价{' '}
-                <span className="editorial-num tnum">{formatPrice(act1Data.qhAdd3)}</span> 元，到 400 度时{' '}
+                ，
                 <button
                   type="button"
                   className="story-inline-trigger"
                   data-testid="story-jump-qh-400"
                   {...reversal.trigger('QH')}
                 >
-                  青海反而比北京贵（¥{formatYuan(act1Data.qh400.monthlyBill)} vs ¥{formatYuan(act1Data.bj400.monthlyBill)}）
+                  青海反超北京
                 </button>
                 。
               </p>
-              {act1Focus === 'QH' && reversalDetails('QH')}
+              {act1Focus && reversalDetails(act1Focus)}
             </div>
           </div>
 
@@ -998,13 +964,11 @@ export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: 
               全国 29 省越用越贵，只有新疆一口价、西藏越用越便宜
             </h2>
             <p className="story-flow-summary">
-              新疆全疆实行无阶梯一口价{' '}
+              新疆按{' '}
               <button type="button" className="story-inline-trigger" {...flow.trigger('XJ')} data-testid="story-view-xj">
                 {formatPrice(act2Data.xjBasePrice)} 元/度
-              </button>；
-              西藏 5–10 月丰水期水电充沛，首档{' '}
-              <span className="editorial-num tnum">{formatPrice(act2Data.xzTier1)}</span> 元/度，超过 100 / 200 度单价逐档下探至{' '}
-              <span className="editorial-num-jade tnum">{formatPrice(act2Data.xzTier3)}</span> 元/度，7 月 400 度月电费仅{' '}
+              </button>
+              {' '}计价。西藏 5–10 月丰水期单价逐档降低，7 月用 400 度月费{' '}
               <button type="button" className="story-inline-trigger" {...flow.trigger('XZ')} data-testid="story-jump-xz-summer">
                 ¥{formatYuan(act2Data.at400.xzBill)}
               </button>。
@@ -1106,28 +1070,20 @@ export function StoryChapters({ provinces, returnOrigin, onViewBill, onShare }: 
             </h2>
             <div className="story-prose">
               <p>
-                广东全省细分为 9 个电价片区。广州/东莞/韶关首档{' '}
-                <span className="editorial-num tnum">{formatPrice(act3Data.gd1Price)}</span> 元/度，深圳{' '}
-                <span className="editorial-num tnum">{formatPrice(act3Data.gd8Price)}</span> 元/度，潮汕/揭阳/肇庆/云浮等片区则达{' '}
-                <span className="editorial-num-vermilion tnum">{formatPrice(act3Data.gd9Price)}</span> 元/度。
-              </p>
-              <p>
-                在 200 度用电量下，潮汕片区月费{' '}
+                同用 200 度，潮汕片区月费{' '}
                 <button type="button" className="story-inline-trigger tnum" {...bars.trigger(guangdongBar.key)} data-testid="story-view-tide">
                   ¥{formatYuan(act3Data.gd9Bill200)}
                 </button>，已经高出
                 <button type="button" className="story-inline-trigger" {...bars.trigger(shanghaiBar.key)}>
-                  上海全市统一首档
+                  上海
                 </button>
-                （<span className="editorial-num tnum">{formatPrice(act3Data.shPrice)}</span> 元/度，
-                <span className="editorial-num tnum">¥{formatYuan(act3Data.shBill200)}</span>）。
+                （<span className="editorial-num tnum">¥{formatYuan(act3Data.shBill200)}</span>）。
               </p>
               <p>
+                广东分 9 个价区，{' '}
                 <button type="button" className="story-inline-trigger" {...bars.trigger(innerMongoliaBar.key)}>
-                  内蒙古同样分为蒙西与蒙东 4 电网
-                </button>
-                （<span className="editorial-num tnum">{formatPrice(act3Data.nm1Price)}</span> →{' '}
-                <span className="editorial-num tnum">{formatPrice(act3Data.nm4Price)}</span> 元/度）。点图中的价区，可查看它和上海的月费差。
+                  内蒙古分蒙西与蒙东 4 电网
+                </button>。点图中价区可看月费差。
               </p>
               {focusedBar && bars.selection?.placement === 'text' && subregionDetails(focusedBar, 'text')}
             </div>

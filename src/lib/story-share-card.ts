@@ -1,7 +1,7 @@
-import { formatPrice, formatYuan } from './format';
+import { formatKwh, formatPrice, formatYuan, getModeLabel } from './format';
 import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
 import type { ShareImage } from './share-image';
-import type { StoryChapterId } from './story-state';
+import type { StoryChapterId, StoryJumpTarget } from './story-state';
 
 type CurvePoint = { kwh: number; price: number };
 
@@ -47,6 +47,7 @@ export interface StoryShareContent {
   conclusion: string;
   method: string;
   url: string;
+  target: StoryJumpTarget;
   chart: StoryCurveChart | StoryBarChart;
 }
 
@@ -286,7 +287,8 @@ export function createStoryShareImage(content: StoryShareContent): ShareImage {
     : content.chart.rows.map((row) => row.label).join(' ');
   return {
     title: '分享这张故事图',
-    subtitle: `${content.subject} · 1080 × 1440 PNG`,
+    subtitle: `${content.subject} · ${getModeLabel(content.target.mode)} · ${formatKwh(content.target.kwh)} 度/月`,
+    destination: '这张故事图',
     alt: `${content.headline}。 ${content.conclusion}`,
     fileName: `cn-elec-rank-${content.chapter}.png`,
     url: content.url,

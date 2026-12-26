@@ -3,6 +3,7 @@ import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
 export interface ShareImage {
   title: string;
   subtitle: string;
+  destination: string;
   alt: string;
   fileName: string;
   url: string;
