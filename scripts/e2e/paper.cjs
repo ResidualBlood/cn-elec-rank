@@ -7,8 +7,8 @@ const wideViewport = { width: 3360, height: 1245 };
 const curve = '[data-testid="tariff-curve-canvas"]';
 const veil = '.ambient-paper-press-veil';
 
-async function monitor(page) {
-  await page.addInitScript(() => {
+async function monitor(page, moving = false) {
+  await page.addInitScript(moving => {
     const historyCalls = [];
     for (const name of ['pushState', 'replaceState']) {
       const original = history[name];
@@ -18,7 +18,9 @@ async function monitor(page) {
       };
     }
     window.paperAcceptance = { events: [], historyCalls };
-    for (const type of ['pointerdown', 'pointerup']) {
+    const types = ['pointerdown', 'pointerup'];
+    if (moving) types.push('pointermove', 'pointercancel');
+    for (const type of types) {
       window.addEventListener(type, event => {
         if (event.isTrusted) {
           const node = event.target;
@@ -26,11 +28,17 @@ async function monitor(page) {
             type, time: performance.timeOrigin + event.timeStamp, x: event.clientX, y: event.clientY,
             target: node instanceof Element ? node.getAttribute('data-testid') || node.id || node.localName : null,
             chart: node instanceof Element && node.matches('[data-testid="tariff-curve-canvas"]'), scroll: scrollY,
+            ...(moving && {
+              id: event.pointerId, buttons: event.buttons,
+              hit: document.elementFromPoint(event.clientX, event.clientY)?.closest('button, a')?.tagName,
+              card: !!document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-testid="live-share-card-preview"]'),
+              focus: document.activeElement?.id || document.activeElement?.tagName,
+            }),
           });
         }
       }, { capture: true, passive: true });
     }
-  });
+  }, moving);
 }
 
 function state(page) {
@@ -132,7 +140,7 @@ async function measureFrames(page, frames, point) {
     const metrics = [];
     for (const frame of frames) {
       const { pixels, light } = await read(frame.data);
-      const counts = { close: 0, warm: 0, cool: 0, light: 0, sweep: light.map((value, i) =>
+      const counts = { close: 0, core: 0, fibres: 0, warm: 0, cool: 0, light: 0, sweep: light.map((value, i) =>
         Math.round(value - reference.light[i])) };
       for (let y = 0; y < size; y += 2) {
         for (let x = 0; x < size; x += 2) {
@@ -144,6 +152,8 @@ async function measureFrames(page, frames, point) {
           const blue = pixels[i + 2] - reference.pixels[i + 2];
           if (r <= 80) {
             if (Math.abs(red) + Math.abs(green) + Math.abs(blue) >= 46) counts.close++;
+            if (r < 32 && Math.max(red, green, blue) - Math.min(red, green, blue) >= 25) counts.core++;
+            if (r >= 35 && Math.max(red, green, blue) - Math.min(red, green, blue) >= 12) counts.fibres++;
           } else if (pixels[i + 3] === 255 && reference.pixels[i + 3] === 255) {
             if (red - blue >= 27) counts.warm++;
             if (blue - red >= 23) counts.cool++;
@@ -290,6 +300,176 @@ async function desktop(browser, base) {
   await run.close();
 }
 
+async function movingCharge(page, name, start, legs, last, { dwell = 1650, card, entersChart = false } = {}) {
+  const before = await state(page);
+  const { frames, events, selection } = await screen(page, async () => {
+    await page.mouse.move(start.x, start.y);
+    await page.waitForTimeout(350);
+    await page.evaluate(alignPaper => {
+      if (alignPaper) window.scrollTo({ top: 1090, behavior: 'instant' });
+      paperAcceptance.events.length = 0;
+    }, Boolean(card));
+    await page.mouse.down({ button: 'left' });
+    await page.waitForTimeout(dwell);
+    for (const { via, stop, pause } of legs) {
+      for (const point of via) {
+        await page.mouse.move(point.x, point.y);
+        await page.waitForTimeout(45);
+      }
+      await page.mouse.move(stop.x, stop.y);
+      await page.waitForTimeout(pause);
+    }
+    await page.mouse.move(last.x, last.y);
+    await page.mouse.up({ button: 'left' });
+    await page.waitForTimeout(2350);
+    return page.evaluate(() => ({
+      events: paperAcceptance.events,
+      selection: document.getSelection()?.toString(),
+    }));
+  });
+  const down = events.find(event => event.type === 'pointerdown');
+  const up = events.find(event => event.type === 'pointerup');
+  assert.ok(down && up && !events.some(event => event.type === 'pointercancel'), 'one down-to-up gesture');
+  assert.ok(events.every(event => event.id === down.id), 'one continuous pointer id');
+  assert.ok(events.slice(0, -1).every(event => event.buttons === 1), 'left button stays held through the turn');
+  assert.ok(events.some(event => event.hit === 'BUTTON'), 'the pointer crosses a foreground button');
+  if (entersChart) assert.ok(!down.chart && up.chart, 'a blank-origin hold enters the curve before release');
+  const reference = frames.findLast(frame => frame.at < down.time);
+  assert.ok(reference, 'paper before the press');
+  await saveFrame(`hold-${name}-before.jpg`, reference.data);
+  const cardReference = card && frames.findLast(frame => frame.at >= up.time + 2140);
+  if (card) {
+    assert.ok(cardReference, 'matching hovered card after the discharge');
+    assert.ok(events.some(event => event.card && event.x === card.x && event.y === card.y), 'the pointer crosses the actual preview');
+    await saveFrame(`hold-${name}-card-reference.jpg`, cardReference.data);
+  }
+  const checkpoints = [
+    ...legs.flatMap(({ stop, witness = true }, index) => witness ? [{
+      point: stop, time: events.find(({ x, y }) => x === stop.x && y === stop.y)?.time,
+      former: legs[index - 1]?.stop || start, span: [65, 445], phase: 'track', obscured: stop === card,
+    }] : []),
+    { point: last, former: legs.at(-1).stop, time: up.time, span: [50, 360], phase: 'release', obscured: last === card },
+    { point: last, time: up.time, span: [520, 980], phase: 'wave', obscured: last === card },
+    { point: last, time: up.time, span: [2090, 2350], phase: 'settled', obscured: last === card },
+  ];
+  const report = [];
+  for (const [index, check] of checkpoints.entries()) {
+    const { point, time, former, span, phase, obscured } = check;
+    const samples = frames.filter(frame => frame.at - time >= span[0] && frame.at - time < span[1]);
+    assert.ok(samples.length, `composited frames at ${phase} near ${point.x},${point.y}`);
+    const scores = (await measureFrames(page, [obscured ? cardReference : reference, ...samples], point)).slice(1);
+    const score = value => phase === 'wave' && !obscured ? Math.min(value.warm, value.cool) : value.core;
+    const best = scores.reduce((index, sample, i) => score(sample) > score(scores[index]) ? i : index, 0);
+    const sample = samples[best];
+    const staleCore = former ? (await measureFrames(page, [reference, sample], former))[1].core : 0;
+    await saveFrame(`hold-${name}-${index}-${phase}.jpg`, sample.data);
+    report.push({
+      phase, point, sinceDown: Math.round(sample.at - down.time), sinceUp: Math.round(sample.at - up.time),
+      ...scores[best], staleCore, obscured,
+    });
+  }
+  const after = await state(page);
+  await save(`hold-${name}.json`, JSON.stringify({ before, after, selection, events, report }, null, 2));
+  console.log(JSON.stringify({ hold: name, selection: selection?.length, before, after, report }));
+  if (card) {
+    assert.equal(down.scroll, 1090, 'the paper hold starts at the original scroll position');
+    assert.ok(events.every(event => Math.abs(event.scroll - down.scroll) <= 4), 'the page stays within its scroll anchor tolerance');
+    assert.equal(up.focus, down.focus, 'a paper hold keeps the original focus');
+  }
+  for (const frame of report.filter(frame => frame.phase === 'track')) {
+    assert.ok(frame.core >= (frame.obscured ? 95 : 28) && frame.core > frame.staleCore + 20 &&
+      (frame.obscured || frame.fibres >= 36),
+      'the visible core and fibres follow to each held waypoint');
+  }
+  const recoil = report.find(frame => frame.phase === 'release');
+  assert.ok(recoil.core >= 24 && recoil.core > recoil.staleCore + 20,
+    'the visible recoil is centred on the last pointer position');
+  const wave = report.find(frame => frame.phase === 'wave');
+  assert.ok(wave.obscured ? wave.core >= 95 : wave.warm >= 50 && wave.cool >= 30,
+    'discharge stays visible from the release point');
+  assert.ok(report.at(-1).core < (card ? 28 : 12), 'the core clears after release');
+  assert.equal(await page.locator('.ambient-paper-press-core').isVisible(), false, 'the foreground core clears');
+  assert.equal(selection, '', 'a blank-origin hold does not select crossed text');
+  assert.deepEqual(after, before);
+}
+
+async function tracking(browser, base) {
+  const run = await openPage(browser, base, desktopViewport, {
+    motion: 'no-preference', suffix: '?k=300&p=JS', beforeNavigation: page => monitor(page, true),
+  });
+  const { page } = run;
+  await pausePreviewAtTop(page);
+  const start = { x: 900, y: 580 };
+  assert.equal((await locationAt(page, start)).chart, true);
+  const button = await page.locator('[data-kwh-preset="400"]').boundingBox();
+  await movingCharge(page, 'chart-track', start, [
+    { via: [{ x: 840, y: 580 }, { x: 780, y: 580 }], stop: { x: 700, y: 580 }, pause: 340 },
+    {
+      via: [{ x: 840, y: 660 }, { x: 1000, y: 750 },
+        { x: Math.round(button.x + button.width / 2), y: Math.round(button.y + button.height / 2) },
+        { x: 1240, y: 732 }],
+      stop: { x: 1170, y: 555 }, pause: 340,
+    },
+  ], { x: 990, y: 610 });
+  await run.close();
+}
+
+async function bodyTracking(browser, base) {
+  const run = await openPage(browser, base, { width: 1920, height: 955 }, {
+    motion: 'no-preference', suffix: '?k=300&p=JS', beforeNavigation: page => monitor(page, true),
+  });
+  const { page } = run;
+  await pausePreviewAtTop(page);
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.wheel(0, 1090);
+  await page.waitForFunction(() => scrollY === 1090);
+  await page.waitForTimeout(1000);
+  const start = { x: 145, y: 452 };
+  const origin = await locationAt(page, start);
+  assert.ok(origin.scroll === 1090 && origin.target === 'statement' && !origin.chart && !origin.control);
+  const button = await page.getByTestId('open-share-card-btn').boundingBox();
+  const preview = await page.getByTestId('live-share-card-preview').boundingBox();
+  const card = { x: Math.round(preview.x + preview.width / 2), y: Math.round(preview.y + preview.height / 2) };
+  assert.equal((await locationAt(page, card)).control, true);
+  await movingCharge(page, 'body-track', start, [
+    {
+      via: [{ x: 440, y: 525 },
+        { x: Math.round(button.x + button.width / 2), y: Math.round(button.y + button.height / 2) }],
+      stop: card, pause: 445,
+    },
+    { via: [{ x: 1450, y: 650 }], stop: { x: 1630, y: 600 }, pause: 300, witness: false },
+  ], card, { card });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowAnchor), 'auto',
+    'the page restores its normal scroll anchoring after the discharge');
+  assert.equal(await page.getByTestId('share-card-modal').count(), 0);
+  await page.mouse.down({ button: 'left' });
+  await page.waitForTimeout(1750);
+  await plainPaper(page, 'starting on the live preview leaves the press with the button');
+  await page.mouse.up({ button: 'left' });
+  await page.getByTestId('share-card-modal').getByTestId('share-card-image').waitFor();
+  await run.close();
+}
+
+async function enteringChart(browser, base) {
+  const run = await openPage(browser, base, desktopViewport, {
+    motion: 'no-preference', suffix: '?k=300&p=JS', beforeNavigation: page => monitor(page, true),
+  });
+  const { page } = run;
+  await pausePreviewAtTop(page);
+  const start = { x: 690, y: 750 };
+  const origin = await locationAt(page, start);
+  assert.ok(!origin.chart && !origin.control);
+  const button = await page.locator('[data-kwh-preset="400"]').boundingBox();
+  await movingCharge(page, 'into-chart', start, [
+    {
+      via: [{ x: Math.round(button.x + button.width / 2), y: Math.round(button.y + button.height / 2) }],
+      stop: { x: 1160, y: 620 }, pause: 340,
+    },
+    { via: [{ x: 970, y: 565 }], stop: { x: 790, y: 535 }, pause: 340 },
+  ], { x: 990, y: 610 }, { entersChart: true });
+  await run.close();
+}
+
 async function wide(browser, base) {
   const run = await openPage(browser, base, wideViewport, {
     motion: 'no-preference', suffix: '?k=300&p=JS', beforeNavigation: monitor,
@@ -299,7 +479,9 @@ async function wide(browser, base) {
   await page.waitForFunction(() => scrollY === 1090);
   await page.waitForTimeout(600);
   const before = await state(page);
-  await phaseEvidence(page, 'wide', { x: 456, y: 452 }, 8300, { automatic: true, onChart: false, minScroll: 1090 });
+  await phaseEvidence(page, 'wide', { x: 456, y: 452 }, 8300, {
+    automatic: true, startPoint: { x: 250, y: 409 }, onChart: false, minScroll: 1090,
+  });
   assert.deepEqual(await state(page), before);
   await run.close();
 }
@@ -387,9 +569,16 @@ async function guards(browser, base) {
   await clickAt(page, knob);
   assert.deepEqual(await state(page), initial);
   await page.mouse.down({ button: 'left' });
+  await page.mouse.move(knob.x + 45, knob.y, { steps: 6 });
+  await page.mouse.up({ button: 'left' });
+  await page.waitForFunction(selector => Number(document.querySelector(selector).getAttribute('aria-valuenow')) > 310, curve);
+  await plainPaper(page, 'an immediate grip drag belongs to the meter');
+  const draggedKnob = await currentMeter(page);
+  await page.mouse.move(draggedKnob.x, draggedKnob.y);
+  await page.mouse.down({ button: 'left' });
   await page.waitForTimeout(1900);
-  assert.ok(await paperLight(page) > 0.01, 'knob charges before deciding to drag');
-  await page.mouse.move(knob.x + 72, knob.y, { steps: 6 });
+  await plainPaper(page, 'a held meter grip reserves its drag');
+  await page.mouse.move(draggedKnob.x + 72, draggedKnob.y, { steps: 6 });
   await page.mouse.up({ button: 'left' });
   await page.waitForFunction(selector => Number(document.querySelector(selector).getAttribute('aria-valuenow')) > 330, curve);
   const moved = Number(await plot.getAttribute('aria-valuenow'));
@@ -448,6 +637,16 @@ async function guards(browser, base) {
   assert.deepEqual(await state(page), changed);
 
   await at(page, page.locator('#statement'), 75);
+  const amount = await page.getByTestId('hero-monthly-bill').boundingBox();
+  const textY = amount.y + amount.height * 0.5;
+  await page.mouse.move(amount.x + amount.width * 0.15, textY);
+  await page.mouse.down({ button: 'left' });
+  await page.waitForTimeout(1800);
+  await plainPaper(page, 'a press on bill text makes it available for native selection');
+  await page.mouse.move(amount.x + amount.width * 0.9, textY, { steps: 7 });
+  await page.mouse.up({ button: 'left' });
+  assert.match(await page.evaluate(() => document.getSelection().toString()), /\d.*\d/);
+  assert.deepEqual(await state(page), changed);
   const input = page.locator('#kwh-input');
   await input.dblclick();
   assert.ok(await input.evaluate(element => element.selectionEnd - element.selectionStart >= 3));
@@ -515,4 +714,4 @@ async function background(runtime) {
   });
 }
 
-module.exports = { background, desktop, guards, phone, regular, wide };
+module.exports = { background, bodyTracking, desktop, enteringChart, guards, phone, regular, tracking, wide };

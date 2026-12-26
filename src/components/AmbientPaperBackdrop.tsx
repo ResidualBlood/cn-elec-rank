@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import {
   PaperField,
   computeFieldDrawRect,
@@ -6,7 +6,10 @@ import {
   type PaperDirtyRect,
 } from '../lib/paper-field';
 import { PaperPress } from '../lib/paper-press';
+import { drawPaperCore, type PaperCore } from '../lib/paper-discharge';
 import { prefersReducedMotion } from '../lib/useScrollReveal';
+
+const PRESS_CORE_SIZE = 360;
 
 type FiberLayer = 'far' | 'near';
 
@@ -277,7 +280,7 @@ function createTwoLayerParticles(width: number, height: number): {
   };
 }
 
-export function AmbientPaperBackdrop() {
+export function AmbientPaperBackdrop({ pressCoreRef }: { pressCoreRef: RefObject<HTMLCanvasElement | null> }) {
   const grainRef = useRef<HTMLDivElement | null>(null);
   const washARef = useRef<HTMLDivElement | null>(null);
   const washBRef = useRef<HTMLDivElement | null>(null);
@@ -324,6 +327,30 @@ export function AmbientPaperBackdrop() {
     let inViewport = true;
     let veilOpacity = '';
     const pressVeil = pressVeilRef.current;
+    const pressCore = pressCoreRef.current;
+    const pressCoreCtx = pressCore?.getContext('2d');
+    const coreHalf = PRESS_CORE_SIZE / 2;
+    if (pressCore) {
+      pressCore.style.width = `${PRESS_CORE_SIZE}px`;
+      pressCore.style.height = `${PRESS_CORE_SIZE}px`;
+    }
+
+    const renderPressCore = (core?: PaperCore): void => {
+      if (!pressCore || !pressCoreCtx) return;
+      const hidden = !core;
+      if (pressCore.hidden !== hidden) pressCore.hidden = hidden;
+      if (!core) return;
+      const pixels = Math.round(PRESS_CORE_SIZE * dpr);
+      if (pressCore.width !== pixels) {
+        pressCore.width = pixels;
+        pressCore.height = pixels;
+      }
+      const scale = pixels / PRESS_CORE_SIZE;
+      pressCoreCtx.setTransform(scale, 0, 0, scale, pixels / 2, pixels / 2);
+      pressCoreCtx.clearRect(-coreHalf, -coreHalf, PRESS_CORE_SIZE, PRESS_CORE_SIZE);
+      drawPaperCore(pressCoreCtx, core);
+      pressCore.style.transform = `translate3d(${core.x - coreHalf}px, ${core.y - coreHalf}px, 0)`;
+    };
 
     const pointer = {
       x: width * 0.5,
@@ -524,7 +551,9 @@ export function AmbientPaperBackdrop() {
       drawParticleGroup(particleLayers.near, sec, dt, scrollDelta, fieldActive);
 
       ctx.globalAlpha = 1;
-      const dim = reduced ? 0 : paperPress.draw(ctx, now, dt, width, height);
+      const press = reduced ? null : paperPress.draw(ctx, now, width, height);
+      renderPressCore(press?.core);
+      const dim = press?.dim ?? 0;
       const nextOpacity = dim > 0.001 ? dim.toFixed(3) : '';
       if (pressVeil && nextOpacity !== veilOpacity) {
         if (!veilOpacity || !nextOpacity) pressVeil.style.willChange = nextOpacity ? 'opacity' : '';
@@ -602,26 +631,26 @@ export function AmbientPaperBackdrop() {
         rafId = null;
       }
       canvas.dataset.paused = 'true';
+      renderPressCore();
     };
 
     const handlePointerMove = (event: PointerEvent): void => {
       if (reduced || event.pointerType === 'touch') {
         return;
       }
-      paperPress.move(event);
       pointer.targetX = event.clientX;
       pointer.targetY = event.clientY;
       paperField.pointerMove(event.clientX, event.clientY);
     };
 
     const handlePointerDown = (event: PointerEvent): void => {
+      paperPress.down(event, !reduced && inViewport && !document.hidden);
       if (reduced || event.pointerType === 'touch') {
         return;
       }
       pointer.targetX = event.clientX;
       pointer.targetY = event.clientY;
       paperField.pointerDown(event.clientX, event.clientY);
-      if (inViewport && !document.hidden) paperPress.down(event);
     };
 
     const handlePointerLeave = (): void => {
@@ -687,8 +716,10 @@ export function AmbientPaperBackdrop() {
     const capture = { ...passive, capture: true };
     const cancelPress = (): void => paperPress.cancel();
     window.addEventListener('resize', resize, passive);
+    window.addEventListener('pointermove', event => paperPress.move(event), capture);
     window.addEventListener('pointermove', handlePointerMove, passive);
     window.addEventListener('pointerdown', handlePointerDown, passive);
+    window.addEventListener('mousedown', event => paperPress.focusBlank(event), { signal: listeners.signal });
     window.addEventListener('pointerup', event => paperPress.up(event), capture);
     window.addEventListener('pointercancel', cancelPress, capture);
     window.addEventListener('lostpointercapture', event => paperPress.lostCapture(event), capture);
@@ -701,6 +732,7 @@ export function AmbientPaperBackdrop() {
     window.addEventListener('wheel', cancelPress, passive);
     window.addEventListener('keydown', cancelPress, passive);
     window.addEventListener('dragstart', cancelPress, passive);
+    document.addEventListener('selectstart', event => paperPress.select(event), { signal: listeners.signal });
     document.addEventListener('selectionchange', () => {
       const selection = document.getSelection();
       if (selection && !selection.isCollapsed) cancelPress();
@@ -710,11 +742,12 @@ export function AmbientPaperBackdrop() {
 
     return () => {
       stopLoop();
+      paperPress.cancel();
       observer?.disconnect();
       listeners.abort();
       mql?.removeEventListener?.('change', handleMotionChange);
     };
-  }, []);
+  }, [pressCoreRef]);
 
   return (
     <div

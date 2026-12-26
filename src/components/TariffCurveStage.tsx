@@ -23,7 +23,7 @@ import {
   formatYuan,
   getModeLabel,
 } from '../lib/format';
-import { isPaperDischargeRelease } from '../lib/paper-press';
+import { isPaperPressEvent, reserveCurveGrip } from '../lib/paper-press';
 import {
   calcProvinceBill,
   type CalculationMode,
@@ -1586,6 +1586,7 @@ export function TariffCurveStage({
       return;
     }
     const startedOnKnob = isPointOnCaliperKnob(event.clientX, event.clientY);
+    if (startedOnKnob) reserveCurveGrip(event.nativeEvent);
     const hit = startedOnKnob
       ? null
       : findNearestSeries(event.clientX, event.clientY, isCompact ? 16 : 14);
@@ -1625,6 +1626,7 @@ export function TariffCurveStage({
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (isPaperPressEvent(event.nativeEvent)) return;
     const drag = dragStateRef.current;
     if (!drag.active || drag.pointerId !== event.pointerId) {
       if (!isCompact && event.pointerType === 'mouse') {
@@ -1754,7 +1756,7 @@ export function TariffCurveStage({
     }
     handlePointerCancel(event);
     if (!moved) {
-      if (startedOnKnob || isPaperDischargeRelease(event.nativeEvent)) {
+      if (startedOnKnob || isPaperPressEvent(event.nativeEvent)) {
         return;
       }
       if (curveCode) {

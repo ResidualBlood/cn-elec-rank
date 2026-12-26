@@ -121,6 +121,7 @@ function positionShareAnchor(id: string, behavior: ScrollBehavior): (() => void)
 }
 
 export function App() {
+  const paperPressCoreRef = useRef<HTMLCanvasElement | null>(null);
   const provinces = TARIFF_DATASET.provinces;
   const storyData = useMemo(() => buildStoryData(provinces), [provinces]);
   const initialState = useMemo(
@@ -721,9 +722,10 @@ export function App() {
 
   return (
     <>
-      <AmbientPaperBackdrop />
+      <AmbientPaperBackdrop pressCoreRef={paperPressCoreRef} />
       <ChapterRuler onClick={(event) => handleChapterLink(event, true)} />
       <div className="editorial-page" onClick={handleChapterLink}>
+      <canvas ref={paperPressCoreRef} className="ambient-paper-press-core" aria-hidden="true" hidden />
       <header className="editorial-nav-bar">
         <div
           className="scroll-progress-track"

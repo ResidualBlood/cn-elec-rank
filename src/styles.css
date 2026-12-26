@@ -33,6 +33,10 @@ html {
   overflow-x: clip;
 }
 
+html[data-paper-hold] {
+  overflow-anchor: none;
+}
+
 html:has(dialog[data-lock-page][open]),
 body:has(dialog[data-lock-page][open]) {
   overflow: hidden;
@@ -137,6 +141,13 @@ body {
   opacity: 0;
   inset: 0;
   background: #494861;
+}
+
+.ambient-paper-press-core {
+  position: fixed;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  z-index: 21;
 }
 
 .ambient-paper-canvas {

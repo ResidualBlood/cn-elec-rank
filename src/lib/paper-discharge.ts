@@ -15,6 +15,14 @@ interface DischargeFibre {
   color: string;
 }
 
+export interface PaperCore {
+  x: number;
+  y: number;
+  radius: number;
+  heat: number;
+  opacity: number;
+}
+
 export function makeDischargeFibres(random: () => number): DischargeFibre[] {
   return Array.from({ length: 84 }, (_, i) => {
     const angle = (i + random()) / 84 * TAU;
@@ -101,12 +109,13 @@ function drawPaperFolds(ctx: CanvasRenderingContext2D, radius: number, tension: 
   ctx.restore();
 }
 
-function drawCore(ctx: CanvasRenderingContext2D, radius: number, heat: number): void {
+export function drawPaperCore(ctx: CanvasRenderingContext2D, { radius, heat, opacity }: PaperCore): void {
   const colour = (cool: number[], warm: number[]): string =>
     '#' + cool.map((channel, i) => Math.round(channel + (warm[i] - channel) * heat).toString(16).padStart(2, '0')).join('');
   const mantle = colour([87, 111, 181], [236, 158, 60]);
   const rim = colour([70, 86, 158], [187, 72, 37]);
   ctx.save();
+  ctx.globalAlpha = opacity;
   ctx.rotate(-0.32);
   ctx.scale(1.07, 0.92);
   drawPaperLight(ctx, radius * 2.6, PAPER_LIGHT, mantle + '8e');
@@ -149,7 +158,7 @@ function drawFibre(
 export function drawPaperCharge(
   ctx: CanvasRenderingContext2D, fibres: readonly DischargeFibre[], x: number, y: number,
   scale: number, charge: number, now: number, recoil = 0, opacity = 1,
-): void {
+): PaperCore {
   const tension = Math.pow(charge, 0.66);
   const compression = 1 - recoil * 0.75;
   const reach = (66 + 205 * tension) * compression;
@@ -170,9 +179,11 @@ export function drawPaperCharge(
     ctx.globalAlpha = ((0.08 + 0.65 * tension) * light * (0.45 + fibre.curl * 0.55) + recoil * 0.13) * opacity;
     drawFibre(ctx, fibre, angle, distance, fibre.length * (0.28 + tension * 0.8) * compression, fibre.curl * 7, false);
   }
-  ctx.globalAlpha = 0.96 * opacity;
-  drawCore(ctx, (8 + 22 * tension) * (1 - recoil * 0.52), Math.min(1, charge * 0.97 + recoil));
   ctx.restore();
+  return {
+    x, y, radius: scale * (8 + 22 * tension) * (1 - recoil * 0.52),
+    heat: Math.min(1, charge * 0.97 + recoil), opacity: 0.96 * opacity,
+  };
 }
 
 function drawWavefront(ctx: CanvasRenderingContext2D, radius: number, strength: number): void {
@@ -198,7 +209,7 @@ function drawWavefront(ctx: CanvasRenderingContext2D, radius: number, strength: 
 export function drawPaperDischarge(
   ctx: CanvasRenderingContext2D, fibres: readonly DischargeFibre[], x: number, y: number,
   scale: number, waveRadius: number, energy: number, progress: number,
-): void {
+): PaperCore {
   const fade = Math.pow(1 - progress, 1.25);
   const travelled = 1 - Math.pow(1 - progress, 2.75);
   const radius = waveRadius / scale;
@@ -217,7 +228,6 @@ export function drawPaperDischarge(
     ctx.globalAlpha = Math.min(1, fade * (0.59 + fibre.curl * 0.53));
     drawFibre(ctx, fibre, angle, distance, length, fibre.curl * (5 + progress * 4), true);
   }
-  ctx.globalAlpha = fade;
-  drawCore(ctx, 16 + 31 * travelled, 1);
   ctx.restore();
+  return { x, y, radius: scale * (16 + 31 * travelled), heat: 1, opacity: fade };
 }
