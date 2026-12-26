@@ -155,6 +155,36 @@ async function checkModifiedStoryLink(browser, base) {
   await run.close();
 }
 
+async function checkUpdatedStorySelection(browser, base) {
+  const run = await openPage(browser, base, desktop, { suffix: '?p=JS&k=310' });
+  const { page } = run;
+  const chapter = page.locator('#story-reversal');
+  const detail = chapter.getByTestId('story-detail');
+  const ranking = page.locator('.editorial-nav-links a[href="#ranking"]');
+  await page.locator('.story-preview a').click();
+  await page.waitForURL('**#story-reversal');
+  await detail.getByText('400 度时，上海退至第 7').waitFor();
+  await chapter.getByTestId('story-jump-qh-400').click();
+  await detail.getByText('400 度时，青海反超北京').waitFor();
+  await ranking.click();
+  await page.waitForURL('**#ranking');
+  await page.goBack();
+  await page.waitForURL('**p=JS&k=310#story-reversal');
+  assert.match(await detail.innerText(), /400 度时，青海反超北京/);
+  await chapter.getByRole('button', { name: '分享这张图' }).click();
+  const modal = page.getByTestId('share-card-modal');
+  const url = new URL(await decode(page, await modal.getByTestId('share-card-qr').getAttribute('src')));
+  assert.equal(url.searchParams.get('p'), 'QH');
+  await modal.getByRole('button', { name: '关闭分享卡片弹窗' }).click();
+  await detail.getByRole('button', { name: '收起本段说明' }).click();
+  await ranking.click();
+  await page.waitForURL('**#ranking');
+  await page.goBack();
+  await page.waitForURL('**p=JS&k=310#story-reversal');
+  await detail.waitFor({ state: 'detached' });
+  await run.close();
+}
+
 const previewChange = (page, label) => page.waitForFunction((name) =>
   document.querySelector('.story-preview [aria-pressed="true"]')?.textContent === name, label, { timeout: 10000 });
 
@@ -573,4 +603,4 @@ async function checkLayouts(browser, base) {
   await run.close();
 }
 
-module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkModifiedStoryLink, checkPreview, checkPreviewPauses, checkShare, checkStoryHistory, checkStoryReadability, desktop, phone };
+module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkModifiedStoryLink, checkPreview, checkPreviewPauses, checkShare, checkStoryHistory, checkStoryReadability, checkUpdatedStorySelection, desktop, phone };
