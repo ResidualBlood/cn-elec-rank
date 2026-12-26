@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { stop } = require('./browser.cjs');
 
-async function checkNativeVisibility({ base, chromium, env, executablePath }) {
+async function withNativeTab({ base, chromium, env, executablePath }, run) {
   const profile = await fs.mkdtemp(path.join(env.TMPDIR, 'visibility-'));
   let chrome;
   let browser;
@@ -25,13 +25,6 @@ async function checkNativeVisibility({ base, chromium, env, executablePath }) {
     });
     browser = await chromium.connectOverCDP(address, { noDefaults: true });
     const [page] = browser.contexts()[0].pages();
-    await page.addInitScript(() => {
-      window.visibleHistory = [];
-      document.addEventListener('visibilitychange', () => visibleHistory.push([performance.now(), document.hidden]));
-    });
-    await page.goto(base, { waitUntil: 'domcontentloaded' });
-    const canvas = page.getByTestId('tariff-curve-canvas');
-    await page.waitForFunction(() => document.querySelector('canvas[data-demo=true]')?.dataset.frameCount);
     const key = name => execFileSync('python3', ['-c', `
 from ctypes import CDLL, c_char_p, c_int, c_uint, c_ulong, c_void_p
 import sys
@@ -55,6 +48,23 @@ for code, down in [(ctrl, 1), (key, 1), (key, 0), (ctrl, 0)]:
 x.XFlush(d)
 x.XCloseDisplay(d)
 `, name], { env });
+    await run({ page, key, base });
+  } finally {
+    await browser?.close();
+    await stop(chrome);
+    await fs.rm(profile, { recursive: true, force: true });
+  }
+}
+
+async function checkNativeVisibility(runtime) {
+  await withNativeTab(runtime, async ({ page, key, base }) => {
+    await page.addInitScript(() => {
+      window.visibleHistory = [];
+      document.addEventListener('visibilitychange', () => visibleHistory.push([performance.now(), document.hidden]));
+    });
+    await page.goto(base, { waitUntil: 'domcontentloaded' });
+    const canvas = page.getByTestId('tariff-curve-canvas');
+    await page.waitForFunction(() => document.querySelector('canvas[data-demo=true]')?.dataset.frameCount);
     key('t');
     await page.evaluate(() => new Promise(resolve => {
       if (document.hidden) resolve();
@@ -69,11 +79,7 @@ x.XCloseDisplay(d)
     const visibility = await page.evaluate(() => window.visibleHistory);
     assert.deepEqual(visibility.map(([, hidden]) => hidden), [true, false]);
     console.log(JSON.stringify({ visibility, frames, restored: await canvas.getAttribute('data-kwh') }));
-  } finally {
-    await browser?.close();
-    await stop(chrome);
-    await fs.rm(profile, { recursive: true, force: true });
-  }
+  });
 }
 
-module.exports = { checkNativeVisibility };
+module.exports = { checkNativeVisibility, withNativeTab };

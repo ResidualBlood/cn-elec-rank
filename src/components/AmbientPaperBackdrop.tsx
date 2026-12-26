@@ -5,6 +5,7 @@ import {
   mergeDirtyRects,
   type PaperDirtyRect,
 } from '../lib/paper-field';
+import { PaperPress } from '../lib/paper-press';
 import { prefersReducedMotion } from '../lib/useScrollReveal';
 
 type FiberLayer = 'far' | 'near';
@@ -281,6 +282,7 @@ export function AmbientPaperBackdrop() {
   const washARef = useRef<HTMLDivElement | null>(null);
   const washBRef = useRef<HTMLDivElement | null>(null);
   const washCRef = useRef<HTMLDivElement | null>(null);
+  const pressVeilRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -306,6 +308,7 @@ export function AmbientPaperBackdrop() {
     let dpr = Math.min(2, window.devicePixelRatio || 1);
     let particleLayers = createTwoLayerParticles(width, height);
     const paperField = new PaperField(width, height);
+    const paperPress = new PaperPress(mulberry32(310401075));
 
     const fieldCanvas = document.createElement('canvas');
     fieldCanvas.width = paperField.cols;
@@ -319,6 +322,8 @@ export function AmbientPaperBackdrop() {
     let frameCount = 0;
     let reduced = prefersReducedMotion();
     let inViewport = true;
+    let veilOpacity = '';
+    const pressVeil = pressVeilRef.current;
 
     const pointer = {
       x: width * 0.5,
@@ -519,12 +524,20 @@ export function AmbientPaperBackdrop() {
       drawParticleGroup(particleLayers.near, sec, dt, scrollDelta, fieldActive);
 
       ctx.globalAlpha = 1;
+      const dim = reduced ? 0 : paperPress.draw(ctx, now, dt, width, height);
+      const nextOpacity = dim > 0.001 ? dim.toFixed(3) : '';
+      if (pressVeil && nextOpacity !== veilOpacity) {
+        if (!veilOpacity || !nextOpacity) pressVeil.style.willChange = nextOpacity ? 'opacity' : '';
+        pressVeil.style.opacity = nextOpacity;
+        veilOpacity = nextOpacity;
+      }
       frameCount += 1;
       canvas.dataset.frameCount = String(frameCount);
       canvas.dataset.fieldActive = fieldActive ? 'true' : 'false';
     };
 
     const resize = (): void => {
+      paperPress.cancel();
       const nextW = Math.max(320, window.innerWidth);
       const nextH = Math.max(320, window.innerHeight);
       const nextDpr = Math.min(2, window.devicePixelRatio || 1);
@@ -595,6 +608,7 @@ export function AmbientPaperBackdrop() {
       if (reduced || event.pointerType === 'touch') {
         return;
       }
+      paperPress.move(event);
       pointer.targetX = event.clientX;
       pointer.targetY = event.clientY;
       paperField.pointerMove(event.clientX, event.clientY);
@@ -607,22 +621,24 @@ export function AmbientPaperBackdrop() {
       pointer.targetX = event.clientX;
       pointer.targetY = event.clientY;
       paperField.pointerDown(event.clientX, event.clientY);
+      if (inViewport && !document.hidden) paperPress.down(event);
     };
 
     const handlePointerLeave = (): void => {
+      paperPress.cancel();
       paperField.pointerLeave();
     };
 
     const handlePointerOut = (event: PointerEvent): void => {
       if (!event.relatedTarget) {
-        paperField.pointerLeave();
+        handlePointerLeave();
       }
     };
 
     const handleVisibility = (): void => {
       if (document.hidden) {
         stopLoop();
-        paperField.pointerLeave();
+        handlePointerLeave();
       } else if (!reduced && inViewport) {
         startLoop();
       }
@@ -635,6 +651,7 @@ export function AmbientPaperBackdrop() {
             if (inViewport && !document.hidden && !reduced) {
               startLoop();
             } else {
+              paperPress.cancel();
               stopLoop();
             }
           })
@@ -648,6 +665,7 @@ export function AmbientPaperBackdrop() {
     const handleMotionChange = (): void => {
       reduced = prefersReducedMotion();
       if (reduced) {
+        paperPress.cancel();
         paperField.reset();
         stopLoop();
         renderFrame(performance.now(), 0);
@@ -664,27 +682,36 @@ export function AmbientPaperBackdrop() {
       canvas.dataset.paused = 'true';
     }
 
-    window.addEventListener('resize', resize, { passive: true });
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
-    window.addEventListener('pointerleave', handlePointerLeave, { passive: true });
-    document.documentElement.addEventListener('pointerleave', handlePointerLeave, { passive: true });
-    window.addEventListener('pointerout', handlePointerOut, { passive: true });
-    window.addEventListener('blur', handlePointerLeave, { passive: true });
-    document.addEventListener('visibilitychange', handleVisibility);
+    const listeners = new AbortController();
+    const passive = { passive: true, signal: listeners.signal };
+    const capture = { ...passive, capture: true };
+    const cancelPress = (): void => paperPress.cancel();
+    window.addEventListener('resize', resize, passive);
+    window.addEventListener('pointermove', handlePointerMove, passive);
+    window.addEventListener('pointerdown', handlePointerDown, passive);
+    window.addEventListener('pointerup', event => paperPress.up(event), capture);
+    window.addEventListener('pointercancel', cancelPress, capture);
+    window.addEventListener('lostpointercapture', event => paperPress.lostCapture(event), capture);
+    window.addEventListener('pointerleave', handlePointerLeave, passive);
+    document.documentElement.addEventListener('pointerleave', handlePointerLeave, passive);
+    window.addEventListener('pointerout', handlePointerOut, passive);
+    window.addEventListener('blur', handlePointerLeave, passive);
+    window.addEventListener('pagehide', handlePointerLeave, passive);
+    window.addEventListener('scroll', () => paperPress.scroll(), passive);
+    window.addEventListener('wheel', cancelPress, passive);
+    window.addEventListener('keydown', cancelPress, passive);
+    window.addEventListener('dragstart', cancelPress, passive);
+    document.addEventListener('selectionchange', () => {
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed) cancelPress();
+    }, passive);
+    document.addEventListener('visibilitychange', handleVisibility, passive);
     mql?.addEventListener?.('change', handleMotionChange);
 
     return () => {
       stopLoop();
       observer?.disconnect();
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('pointerleave', handlePointerLeave);
-      document.documentElement.removeEventListener('pointerleave', handlePointerLeave);
-      window.removeEventListener('pointerout', handlePointerOut);
-      window.removeEventListener('blur', handlePointerLeave);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      listeners.abort();
       mql?.removeEventListener?.('change', handleMotionChange);
     };
   }, []);
@@ -701,6 +728,7 @@ export function AmbientPaperBackdrop() {
         <div ref={washBRef} className="ambient-wash ambient-wash-lotus" />
         <div ref={washCRef} className="ambient-wash ambient-wash-cornflower" />
       </div>
+      <div ref={pressVeilRef} className="ambient-paper-press-veil" />
       <canvas
         ref={canvasRef}
         className="ambient-paper-canvas"

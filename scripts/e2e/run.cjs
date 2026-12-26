@@ -5,6 +5,7 @@ const { parseArgs } = require('node:util');
 const { withBrowser } = require('./browser.cjs');
 const opening = require('./opening.cjs');
 const stories = require('./stories.cjs');
+const paper = require('./paper.cjs');
 const { checkNativeVisibility } = require('./visibility.cjs');
 
 const { values: options } = parseArgs({ options: {
@@ -63,8 +64,16 @@ const shareTests = {
   'sharing fallback': check(stories.checkFallback),
   'fast share change': check(stories.checkFastShare),
 };
+const paperTests = {
+  'paper hold desktop': check(paper.desktop),
+  'paper hold wide': check(paper.wide),
+  'paper hold first screen and movement': check(paper.regular),
+  'paper hold input and motion guards': check(paper.guards),
+  'paper hold touch': check(paper.phone),
+  'paper hold background tab': paper.background,
+};
 const suites = {
-  all: { ...storyTests, ...openingTests, ...shareTests },
+  all: { ...storyTests, ...openingTests, ...shareTests, ...paperTests },
   layout: { layouts: storyTests.layouts },
   opening: openingTests,
   stories: storyTests,

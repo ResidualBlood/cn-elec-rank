@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   buildCurveDataset,
@@ -15,6 +15,7 @@ import {
   INTRO_REPLAY_END_MS,
   type CurveIntro,
 } from '../lib/curve-intro';
+import { curvePointerIntent } from '../lib/curve-pointer';
 import {
   formatKwh,
   formatPrice,
@@ -22,6 +23,7 @@ import {
   formatYuan,
   getModeLabel,
 } from '../lib/format';
+import { isPaperDischargeRelease } from '../lib/paper-press';
 import {
   calcProvinceBill,
   type CalculationMode,
@@ -1492,11 +1494,11 @@ export function TariffCurveStage({
     };
   }, [intro]);
 
-  const setDraggingState = (next: boolean): void => {
+  const setDraggingState = useCallback((next: boolean): void => {
     isDraggingRef.current = next;
     setIsDragging(next);
     onDraggingChange?.(next);
-  };
+  }, [onDraggingChange]);
 
   const clientXToKwh = (clientX: number): number => {
     const { plotClientLeft, plotClientWidth, lockedXMax } = dragStateRef.current;
@@ -1671,14 +1673,13 @@ export function TariffCurveStage({
       return;
     }
 
-    const dx = Math.abs(event.clientX - drag.startX);
-    const dy = Math.abs(event.clientY - drag.startY);
     if (!drag.moved) {
-      if (dy > 8 && dy > dx) {
+      const intent = curvePointerIntent(event.clientX - drag.startX, event.clientY - drag.startY, drag.pointerType);
+      if (intent === 'cancelled') {
         handlePointerCancel(event);
         return;
       }
-      if (dx < (drag.pointerType === 'mouse' ? 5 : 7) || dx < dy) {
+      if (intent === 'waiting') {
         return;
       }
       drag.moved = true;
@@ -1696,9 +1697,9 @@ export function TariffCurveStage({
     }
   };
 
-  const handlePointerCancel = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+  const finishPointer = useCallback((id: number, canvas: HTMLCanvasElement): void => {
     const drag = dragStateRef.current;
-    if (!drag.active || drag.pointerId !== event.pointerId) {
+    if (!drag.active || drag.pointerId !== id) {
       return;
     }
     const { captured, pointerId } = drag;
@@ -1710,18 +1711,41 @@ export function TariffCurveStage({
     if (isDraggingRef.current) {
       setDraggingState(false);
     }
-    if (captured && event.currentTarget.hasPointerCapture(pointerId)) {
-      event.currentTarget.releasePointerCapture(pointerId);
+    if (captured && canvas.hasPointerCapture(pointerId)) {
+      canvas.releasePointerCapture(pointerId);
     }
     intro.stop();
     if (prefersReducedMotion()) {
       renderOnceRef.current?.();
     }
+  }, [intro, setDraggingState]);
+
+  useEffect(() => {
+    const listening = new AbortController();
+    const options = { passive: true, signal: listening.signal };
+    const cancelDrag = (): void => {
+      const canvas = canvasRef.current;
+      if (canvas) finishPointer(dragStateRef.current.pointerId, canvas);
+    };
+    window.addEventListener('blur', cancelDrag, options);
+    window.addEventListener('pagehide', cancelDrag, options);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelDrag();
+    }, options);
+    return () => listening.abort();
+  }, [finishPointer]);
+
+  const handlePointerCancel = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+    finishPointer(event.pointerId, event.currentTarget);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     const drag = dragStateRef.current;
     if (!drag.active || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      handlePointerCancel(event);
       return;
     }
     const { moved, curveCode, startedOnKnob, grabOffset } = drag;
@@ -1730,7 +1754,7 @@ export function TariffCurveStage({
     }
     handlePointerCancel(event);
     if (!moved) {
-      if (startedOnKnob) {
+      if (startedOnKnob || isPaperDischargeRelease(event.nativeEvent)) {
         return;
       }
       if (curveCode) {

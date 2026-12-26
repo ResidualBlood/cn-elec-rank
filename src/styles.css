@@ -125,6 +125,13 @@ body {
   );
 }
 
+.ambient-paper-press-veil {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  background: #494861;
+}
+
 .ambient-paper-canvas {
   position: absolute;
   inset: 0;
