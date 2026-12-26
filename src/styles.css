@@ -59,7 +59,7 @@ body {
   inset: 0;
   background-repeat: repeat;
   background-size: 256px 256px;
-  opacity: 0.96;
+  opacity: 1;
 }
 
 .ambient-wash-layer {
@@ -71,52 +71,57 @@ body {
 .ambient-wash {
   position: absolute;
   border-radius: 50%;
-  filter: blur(64px);
-  will-change: transform;
+  will-change: transform, opacity;
 }
 
 .ambient-wash-apricot {
-  top: -10%;
-  left: -6%;
+  top: -14%;
+  left: -10%;
+  width: 60vw;
+  height: 60vw;
+  min-width: 480px;
+  min-height: 480px;
+  background: radial-gradient(
+    circle at 46% 48%,
+    rgba(245, 168, 86, 0.2) 0%,
+    rgba(245, 168, 86, 0.13) 26%,
+    rgba(245, 168, 86, 0.06) 48%,
+    rgba(245, 168, 86, 0.018) 66%,
+    rgba(245, 168, 86, 0) 78%
+  );
+}
+
+.ambient-wash-lotus {
+  top: 18%;
+  right: -14%;
   width: 54vw;
   height: 54vw;
   min-width: 440px;
   min-height: 440px;
   background: radial-gradient(
-    circle at 46% 48%,
-    rgba(245, 168, 86, 0.22) 0%,
-    rgba(245, 168, 86, 0.08) 48%,
-    rgba(245, 168, 86, 0) 74%
-  );
-}
-
-.ambient-wash-vermilion {
-  top: 24%;
-  right: -10%;
-  width: 48vw;
-  height: 48vw;
-  min-width: 400px;
-  min-height: 400px;
-  background: radial-gradient(
     circle at 52% 48%,
-    rgba(232, 114, 86, 0.16) 0%,
-    rgba(232, 114, 86, 0.06) 46%,
-    rgba(232, 114, 86, 0) 74%
+    rgba(214, 142, 158, 0.16) 0%,
+    rgba(214, 142, 158, 0.1) 26%,
+    rgba(214, 142, 158, 0.045) 48%,
+    rgba(214, 142, 158, 0.012) 66%,
+    rgba(214, 142, 158, 0) 78%
   );
 }
 
 .ambient-wash-cornflower {
-  bottom: -14%;
-  left: 22%;
-  width: 52vw;
-  height: 52vw;
-  min-width: 420px;
-  min-height: 420px;
+  bottom: -18%;
+  left: 18%;
+  width: 58vw;
+  height: 58vw;
+  min-width: 460px;
+  min-height: 460px;
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(92, 122, 214, 0.17) 0%,
-    rgba(92, 122, 214, 0.06) 48%,
-    rgba(92, 122, 214, 0) 74%
+    rgba(92, 122, 214, 0.15) 0%,
+    rgba(92, 122, 214, 0.095) 26%,
+    rgba(92, 122, 214, 0.045) 48%,
+    rgba(92, 122, 214, 0.012) 66%,
+    rgba(92, 122, 214, 0) 78%
   );
 }
 
@@ -3202,6 +3207,11 @@ input {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .ambient-wash {
+    transform: none !important;
+    will-change: auto;
   }
 
   .brand-vermilion-dot::after,
