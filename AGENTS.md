@@ -8,5 +8,6 @@
 ## 开发、测试与部署
 - 技术栈：Vite + React + TypeScript（纯静态单页，无后端，本地 Canvas 原生导出分享卡片 PNG）。
 - 本地检查：`pnpm test`（计算引擎单元 + 属性 + 回归测试）、`pnpm build`（TypeScript 校验 + 生产构建）。
+- 浏览器验收在 124 用同一条 `test-run` 命令构建和检查生产产物，入口、依赖和截图回传见 [浏览器验收](docs/ui/browser-acceptance.md)。
 - 线上部署：GitHub Pages（`ResidualBlood/cn-elec-rank`，`.github/workflows/deploy.yml` 推送 `main` 自动构建发布至 `https://residualblood.github.io/cn-elec-rank/`）。
 - 回滚：`git revert <commit>` 后推 `main` 触发自动重新部署。

@@ -1,0 +1,116 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { parseArgs } = require('node:util');
+const { withBrowser } = require('./browser.cjs');
+const opening = require('./opening.cjs');
+const stories = require('./stories.cjs');
+const { checkNativeVisibility } = require('./visibility.cjs');
+
+const { values: options } = parseArgs({ options: {
+  suite: { type: 'string', default: 'all' },
+  match: { type: 'string' },
+  url: { type: 'string' },
+  output: { type: 'string' },
+  capture: { type: 'string' },
+} });
+
+const check = (task, ...args) => ({ browser, base }) => task(browser, base, ...args);
+const { phone, desktop } = stories;
+
+async function checkAssets({ base }) {
+  const index = await fs.readFile(path.resolve('dist/index.html'));
+  const assets = [...index.toString().matchAll(/(?:href|src)="([^"]*\/assets\/([^"]+))"/g)];
+  assert.ok(assets.length > 0);
+  for (const [url, filename] of [[base, 'index.html'], ...assets.map(([, url, name]) => [url, 'assets/' + name])]) {
+    const response = await fetch(new URL(url, base));
+    assert.ok(response.ok, `${filename}: HTTP ${response.status}`);
+    const built = await fs.readFile(path.resolve('dist', filename));
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(built), filename);
+    console.log(JSON.stringify({ publishedAsset: filename, bytes: built.length }));
+  }
+}
+const storyTests = {
+  layouts: check(stories.checkLayouts),
+  chapters: check(stories.checkChapters),
+  'chapter readability': check(stories.checkStoryReadability),
+  'desktop previews': check(stories.checkPreview, desktop),
+  'phone previews': check(stories.checkPreview, phone),
+  'preview pauses': check(stories.checkPreviewPauses),
+};
+const openingTests = {
+  'desktop timeline': check(opening.timeline, desktop),
+  'phone timeline': check(opening.timeline, phone),
+  'desktop takeover': check(opening.takeover, desktop),
+  'phone takeover': check(opening.takeover, phone),
+  'phone gestures': check(opening.gestures),
+  'preview takeover': check(opening.previewTakeover),
+  '320 px endpoints': check(opening.endpoints, { width: 320, height: 700 }),
+  '393 px endpoints': check(opening.endpoints, phone),
+  'bill deep link': check(opening.deepLinks),
+  'replay boundary': check(opening.race),
+  'visibility and reduced motion': check(opening.reducedAndHidden),
+  'native background tab': checkNativeVisibility,
+  'pending font request': check(opening.weakFonts),
+};
+const shareTests = {
+  'desktop sharing': check(stories.checkShare, desktop),
+  'phone sharing': check(stories.checkShare, phone),
+  'sharing fallback': check(stories.checkFallback),
+  'fast share change': check(stories.checkFastShare),
+};
+const suites = {
+  all: { ...storyTests, ...openingTests, ...shareTests },
+  layout: { layouts: storyTests.layouts },
+  opening: openingTests,
+  stories: storyTests,
+  share: shareTests,
+  online: {
+    'published assets': checkAssets,
+    'desktop timeline': openingTests['desktop timeline'],
+    'phone timeline': openingTests['phone timeline'],
+    'phone takeover': openingTests['phone takeover'],
+    'preview takeover': openingTests['preview takeover'],
+    'phone sharing': shareTests['phone sharing'],
+    'sharing fallback': shareTests['sharing fallback'],
+  },
+};
+
+async function printArtifacts(directory) {
+  if (!options.capture) return;
+  const select = new RegExp(options.capture);
+  for (const name of (await fs.readdir(directory)).sort()) {
+    if (select.test(name)) {
+      const content = await fs.readFile(path.join(directory, name));
+      console.log('E2E_ARTIFACT ' + name + ' ' + content.toString('base64'));
+    }
+  }
+}
+
+async function main() {
+  assert.ok(Object.hasOwn(suites, options.suite), 'Unknown suite: ' + options.suite);
+  const match = new RegExp(options.match || '');
+  const tasks = Object.entries(suites[options.suite]).filter(([name]) => match.test(name));
+  assert.ok(tasks.length > 0, 'No matching tests');
+  assert.ok(options.suite !== 'online' || options.url, 'Provide --url for the online suite');
+  const url = options.url && new URL(options.url).href.replace(/\/?$/, '/');
+  await withBrowser({ url, output: options.output }, async runtime => {
+    const failures = [];
+    for (const [name, test] of tasks) {
+      const start = Date.now();
+      try {
+        await test(runtime);
+        console.log(JSON.stringify({ test: name, status: 'passed', ms: Date.now() - start }));
+      } catch (error) {
+        failures.push(name);
+        console.error(JSON.stringify({ test: name, status: 'failed', error: error.stack }));
+      } finally {
+        await Promise.all(runtime.browser.contexts().map(context => context.close()));
+      }
+    }
+    await printArtifacts(runtime.artifactDirectory);
+    assert.deepEqual(failures, []);
+  });
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

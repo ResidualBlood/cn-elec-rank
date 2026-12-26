@@ -1,0 +1,26 @@
+# 浏览器验收
+
+在 124 同次构建和验收，项目的 `test:e2e` 打开本次构建的 `dist`。
+
+```sh
+test-run --where 124 -- 'pnpm build && pnpm test:e2e'
+test-run stats --days 1
+```
+
+日常修正可用 `--suite layout|opening|stories|share` 或 `--match` 正则选取有影响的场景。发布后用 `--suite online --url <发布地址>` 在服务端验证开场、真实触控、章节和二维码。分配器退出 75 时先核对任务是否启动或写明排队情况。
+
+`withBrowser` 每次启动独立 Xvfb，用锁定的 Playwright Chromium 路径和临时资料夹，环境需要 Linux、Xvfb 及对应的浏览器系统库。已有独立 Chromium 可在远端命令内部设置 `CHROMIUM_BIN`，Xvfb 可用 `XVFB_BIN` 指定。真后台标签测试还需 Python 3、X11 和 Xtst。浏览器启用短临时目录，适配远端工作目录中的套接字长度限制。
+
+`timeline` 在导航前注册采样，以画布首帧为零点，合成帧截图另记浏览器的时点。测试测量手机关键元素自身的文本边界、可见区域和点按命中。模拟触屏走 Chromium 的触摸事件，系统分享和剪贴板数据留在测试页内。环境字体有差异时，保留其采样证据并定位实际布局。像素二维码用锁定的解码器解出并访问目标，确认账单或章节情境。
+
+需要实拍时，`--capture` 只回传文件名匹配的证据。日志和解出的截图存到仓库外。
+
+```bash
+test-run --where 124 -- 'pnpm build && pnpm test:e2e --suite layout --capture "^layout-(320|393)(-rail)?\.png$"' > "$evidence_dir/browser.out"
+while read -r marker name data; do
+  [[ "$marker" == E2E_ARTIFACT && "$name" =~ ^[a-zA-Z0-9_.-]+\.png$ ]] || continue
+  printf '%s' "$data" | base64 -d > "$evidence_dir/$name"
+done < "$evidence_dir/browser.out"
+```
+
+直接执行浏览器脚本时，也可用 `--output <仓库外目录>` 保留该次的截图和时序记录。`test-run` 来自远端副本的工作目录和产物无需手工访问。
