@@ -15,6 +15,7 @@ import {
   getTierColor,
 } from './format';
 import { drawQrOnCanvas, generateQrMatrix } from './qr-code';
+import type { ShareImage } from './share-image';
 import type {
   CalculationMode,
   DynamicInsight,
@@ -29,6 +30,21 @@ export interface ShareCardPayload {
   mode: CalculationMode;
   insight: DynamicInsight;
   shareUrl?: string;
+}
+
+export function createBillShareImage(payload: ShareCardPayload & { shareUrl: string }): ShareImage {
+  const { selected, monthlyKwh, mode, shareUrl } = payload;
+  const name = formatProvinceWithRegion(selected.province.province, selected.region);
+  return {
+    title: '分享我的电费账单',
+    subtitle: `${name} · ${getModeLabel(mode)} · ${formatKwh(monthlyKwh)} 度/月`,
+    alt: `${name}电费账单，${formatKwh(monthlyKwh)} 度，¥${formatYuan(selected.monthlyBill)}`,
+    fileName: `cn-elec-rank-${selected.province.code.toLowerCase()}-${Math.round(monthlyKwh)}kwh-${mode}.png`,
+    url: shareUrl,
+    summary: buildTextSummary(payload),
+    fontText: collectShareCardText(payload),
+    render: () => renderShareCardCanvas(payload),
+  };
 }
 
 const CARD_WIDTH = 1080;
@@ -786,7 +802,7 @@ export function renderShareCardCanvas(payload: ShareCardPayload): HTMLCanvasElem
 
   const insY = compY + compH + gap;
   const qrMatrix = generateQrMatrix(payload.shareUrl ?? DEFAULT_CANONICAL_URL);
-  const qrQuiet = 2;
+  const qrQuiet = 4;
   const maxAvailInsH = Math.max(186, 1364 - insY - 12);
   const maxQrBox = Math.min(200, maxAvailInsH - 34);
   const preferredQrBox = (qrMatrix.size + qrQuiet * 2) * 4;

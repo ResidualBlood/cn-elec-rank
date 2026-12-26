@@ -1,190 +1,248 @@
-import { useEffect, useState } from 'react';
-import {
-  buildTextSummary,
-  collectShareCardText,
-  renderShareCardCanvas,
-  type ShareCardPayload,
-} from '../lib/share-card';
-import { getModeLabel } from '../lib/format';
-
-interface ShareCardModalProps {
-  open: boolean;
-  payload: ShareCardPayload;
-  onClose: () => void;
-  onCopyLink: () => void;
-  onNotify?: (message: string) => void;
-}
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { copyShareText, renderShareQr, type ShareImage } from '../lib/share-image';
+import './share-card-modal.css';
 
 const FONT_WAIT_TIMEOUT_MS = 1200;
 
-async function waitForCardFonts(sampleText: string): Promise<void> {
-  if (typeof document === 'undefined' || !('fonts' in document)) {
+async function waitForCardFonts(sample: string): Promise<void> {
+  if (!('fonts' in document)) {
     return;
   }
-  const loadJobs: Array<Promise<unknown>> = [
+  const jobs = [
     document.fonts.ready,
-    document.fonts.load('700 40px "Noto Serif SC"', sampleText),
-    document.fonts.load('700 22px "Noto Serif SC"', sampleText),
-    document.fonts.load('400 18px "Noto Sans SC"', sampleText),
-    document.fonts.load('500 20px "Noto Sans SC"', sampleText),
-    document.fonts.load('600 20px "Noto Sans SC"', sampleText),
-    document.fonts.load('700 20px "Noto Sans SC"', sampleText),
+    document.fonts.load('700 40px "Noto Serif SC"', sample),
+    document.fonts.load('700 22px "Noto Serif SC"', sample),
+    ...[400, 500, 600, 700].map((weight) => document.fonts.load(`${weight} 20px "Noto Sans SC"`, sample)),
     document.fonts.load('600 24px "JetBrains Mono"', '0123456789.¥°#/-'),
-  ].map((job) => job.catch(() => undefined));
-
-  await Promise.race([
-    Promise.all(loadJobs),
-    new Promise<void>((resolve) => {
-      window.setTimeout(resolve, FONT_WAIT_TIMEOUT_MS);
-    }),
-  ]);
+  ];
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(jobs),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, FONT_WAIT_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
-export function ShareCardModal({
-  open,
-  payload,
-  onClose,
-  onCopyLink,
-  onNotify,
-}: ShareCardModalProps) {
-  const [imageDataUrl, setImageDataUrl] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+interface ShareCardModalProps {
+  card: ShareImage;
+  onClose: () => void;
+}
+
+interface PreparedImage {
+  src: string;
+  blob: Blob;
+}
+
+export function ShareCardModal({ card, onClose }: ShareCardModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="share-sheet"
+      aria-labelledby={headingId}
+      data-testid="share-card-modal"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const { clientX, clientY } = event;
+          if (clientX < bounds.left || clientX > bounds.right || clientY < bounds.top || clientY > bounds.bottom) {
+            onClose();
+          }
+        }
+      }}
+    >
+      <div className="share-sheet-header">
+        <div>
+          <h2 id={headingId}>{card.title}</h2>
+          <p>{card.subtitle}</p>
+        </div>
+        <button type="button" className="drawer-close-btn" aria-label="关闭分享卡片弹窗" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <ShareImageContent key={`${card.url}|${card.fileName}`} card={card} />
+    </dialog>
+  );
+}
+
+function ShareImageContent({ card }: { card: ShareImage }) {
+  const [image, setImage] = useState<PreparedImage | null>(null);
+  const [qr, setQr] = useState('');
+  const [renderFailed, setRenderFailed] = useState(false);
+  const [status, setStatus] = useState('');
+  const [manualText, setManualText] = useState<{ label: string; value: string } | null>(null);
+  const manualRef = useRef<HTMLTextAreaElement>(null);
+  const actionRef = useRef(0);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
     let cancelled = false;
-    setImageDataUrl('');
-    setCopied(false);
-
-    const sampleText = collectShareCardText(payload);
-    void waitForCardFonts(sampleText).then(() => {
-      if (cancelled) {
-        return;
-      }
-      const canvas = renderShareCardCanvas(payload);
-      setImageDataUrl(canvas.toDataURL('image/png'));
-    });
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
+    let objectUrl: string | undefined;
+    const prepare = async (): Promise<void> => {
+      try {
+        await waitForCardFonts(card.fontText);
+        if (cancelled) {
+          return;
+        }
+        const canvas = card.render();
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (cancelled) {
+          return;
+        }
+        if (!blob) {
+          throw new Error('Cannot encode share PNG');
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setImage({ src: objectUrl, blob });
+      } catch {
+        if (!cancelled) {
+          setRenderFailed(true);
+        }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
+
+    try {
+      setQr(renderShareQr(card.url));
+    } catch {
+      setQr('');
+    }
+    void prepare();
     return () => {
       cancelled = true;
-      window.removeEventListener('keydown', handleKeyDown);
+      actionRef.current += 1;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-  }, [open, payload, onClose]);
+  }, [card]);
 
-  if (!open) {
-    return null;
-  }
-
-  const fileName = `cn-elec-rank-${payload.selected.province.code.toLowerCase()}-${Math.round(payload.monthlyKwh)}kwh-${payload.mode}.png`;
-
-  const handleDownload = (): void => {
-    if (!imageDataUrl) {
-      return;
+  useEffect(() => {
+    if (manualText) {
+      manualRef.current?.focus();
+      manualRef.current?.select();
     }
-    const link = document.createElement('a');
-    link.href = imageDataUrl;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    onNotify?.('高清海报已保存');
+  }, [manualText]);
+
+  const beginAction = (): number => {
+    setManualText(null);
+    setStatus('');
+    actionRef.current += 1;
+    return actionRef.current;
   };
 
-  const handleCopyText = async (): Promise<void> => {
-    const text = buildTextSummary(payload);
+  const copyImage = async (): Promise<void> => {
+    if (!image) {
+      return;
+    }
+    const action = beginAction();
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      onNotify?.('已复制文字摘要');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': image.blob })]);
+      if (action === actionRef.current) {
+        setStatus('已复制图片');
+      }
     } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setCopied(true);
-      onNotify?.('已复制文字摘要');
+      if (action === actionRef.current) {
+        setStatus('复制图片不可用。可下载 PNG，或在手机上长按预览保存。');
+      }
+    }
+  };
+
+  const copyText = async (label: string, value: string): Promise<void> => {
+    const action = beginAction();
+    const didCopy = await copyShareText(value);
+    if (action !== actionRef.current) {
+      return;
+    }
+    if (didCopy) {
+      setStatus(`已复制${label}`);
+    } else {
+      setManualText({ label, value });
+      setStatus(`自动复制不可用，请手动复制${label}。`);
     }
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        className="modal-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="电费排名分享卡片预览"
-        data-testid="share-card-modal"
-      >
-        <div className="modal-header">
-          <div>
-            <h2 className="modal-title">高清分享卡片（1080 × 1440 PNG）</h2>
-            <p className="modal-sub">
-              本地 Canvas 原生绘制 · {payload.selected.province.province} · {getModeLabel(payload.mode)} ·{' '}
-              {payload.monthlyKwh} 度
-            </p>
-          </div>
-          <button
-            type="button"
-            className="drawer-close-btn"
-            aria-label="关闭分享卡片弹窗"
-            onClick={onClose}
-          >
-            ✕
+    <div className="share-sheet-body">
+      <div className="share-sheet-preview">
+        {image ? (
+          <img
+            src={image.src}
+            alt={card.alt}
+            width={1080}
+            height={1440}
+            className="share-sheet-image"
+            data-testid="share-card-image"
+          />
+        ) : (
+          <p className="share-sheet-placeholder" role="status">
+            {renderFailed ? '图片生成失败。仍可复制链接或文字摘要。' : '正在生成海报…'}
+          </p>
+        )}
+      </div>
+      <div className="share-sheet-side">
+        <p className="share-sheet-longpress">手机上可长按图片保存</p>
+        <div className="share-sheet-actions">
+          <button type="button" className="primary-cta-btn" disabled={!image} onClick={() => void copyImage()}>
+            复制图片
           </button>
-        </div>
-
-        <div className="modal-preview-wrap">
-          {imageDataUrl && (
-            <img
-              src={imageDataUrl}
-              alt={`${payload.selected.province.province}电费排名分享卡片`}
-              className="share-card-preview"
-              data-testid="share-card-image"
-            />
+          {image ? (
+            <a href={image.src} download={card.fileName} className="ghost-btn" data-testid="download-share-card-btn">
+              下载 PNG
+            </a>
+          ) : (
+            <button type="button" className="ghost-btn" data-testid="download-share-card-btn" disabled>下载 PNG</button>
           )}
-        </div>
-
-        <div className="modal-actions">
-          <button
-            type="button"
-            className="primary-cta-btn"
-            data-testid="download-share-card-btn"
-            onClick={handleDownload}
-          >
-            下载高清图片 (PNG)
-          </button>
           <button
             type="button"
             className="ghost-btn"
             data-testid="modal-copy-link-btn"
-            onClick={onCopyLink}
+            onClick={() => void copyText('链接', card.url)}
           >
-            复制此页链接
+            复制链接
           </button>
-          <button type="button" className="ghost-btn" onClick={handleCopyText}>
-            {copied ? '已复制文字摘要 ✓' : '复制文字摘要'}
+          <button
+            type="button"
+            className="ghost-btn share-sheet-copy-summary"
+            onClick={() => void copyText('文字摘要', card.summary)}
+          >
+            复制文字摘要
           </button>
         </div>
+        {qr && (
+          <figure className="share-sheet-qr">
+            <img src={qr} alt="当前分享内容的二维码" width={172} height={172} data-testid="share-card-qr" />
+            <figcaption>扫码查看</figcaption>
+          </figure>
+        )}
+        <p className="share-sheet-status" role="status">{status}</p>
+        {manualText && (
+          <label className="share-sheet-manual">
+            {manualText.label}
+            <textarea ref={manualRef} readOnly value={manualText.value} rows={3} />
+          </label>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,217 @@
+.share-sheet {
+  box-sizing: border-box;
+  width: min(740px, calc(100% - 44px));
+  max-width: none;
+  max-height: calc(100dvh - 44px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  box-shadow: 0 20px 80px rgba(35, 27, 18, 0.23);
+}
+
+.share-sheet::backdrop {
+  background: rgba(38, 33, 28, 0.48);
+}
+
+.share-sheet-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper-elevated);
+}
+
+.share-sheet-header h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(20px, 3vw, 25px);
+  line-height: 1.35;
+}
+
+.share-sheet-header p {
+  margin: 4px 0 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.share-sheet-header .drawer-close-btn {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+}
+
+.share-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 224px;
+  align-items: center;
+  gap: 24px;
+  padding: 20px 24px 24px;
+}
+
+.share-sheet-preview {
+  display: grid;
+  justify-items: center;
+}
+
+.share-sheet-image,
+.share-sheet-placeholder {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 388px, 53dvh);
+  height: auto;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--paper-wash);
+}
+
+.share-sheet-image {
+  box-shadow: 0 7px 22px rgba(56, 41, 23, 0.1);
+  -webkit-touch-callout: default;
+}
+
+.share-sheet-placeholder {
+  display: grid;
+  align-content: center;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: var(--ink-secondary);
+}
+
+.share-sheet-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.share-sheet-longpress {
+  display: none;
+}
+
+.share-sheet-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.share-sheet-actions :is(button, a) {
+  box-sizing: border-box;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.share-sheet-actions :is(.primary-cta-btn, .share-sheet-copy-summary) {
+  grid-column: 1 / -1;
+}
+
+.share-sheet-actions :disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.share-sheet-qr {
+  align-self: center;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.share-sheet-qr img {
+  display: block;
+  width: 172px;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.share-sheet-status,
+.share-sheet-manual {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.share-sheet-status:empty {
+  display: none;
+}
+
+.share-sheet-status {
+  text-align: center;
+}
+
+.share-sheet-manual textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+@media (max-width: 620px) {
+  .share-sheet {
+    width: calc(100% - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+
+  .share-sheet-header {
+    padding: 10px 14px;
+  }
+
+  .share-sheet-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 14px 16px;
+  }
+
+  .share-sheet-image,
+  .share-sheet-placeholder {
+    width: min(100%, 320px, 40dvh);
+  }
+
+  .share-sheet-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(106px, 35vw, 146px);
+    align-items: start;
+    gap: 8px 12px;
+  }
+
+  .share-sheet-longpress {
+    display: block;
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--ink-secondary);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .share-sheet-status,
+  .share-sheet-manual {
+    grid-column: 1 / -1;
+  }
+}

@@ -1612,19 +1612,6 @@ input {
   filter: drop-shadow(0 0 5px rgba(200, 75, 49, 0.25));
 }
 
-.story-hover-cue {
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-decoration-color: rgba(200, 75, 49, 0.55);
-  text-underline-offset: 4px;
-  cursor: pointer;
-  transition: color 0.16s ease;
-}
-
-.story-hover-cue:hover {
-  color: var(--vermilion);
-}
-
 .story-hover-readout {
   margin-top: 10px;
   display: flex;
@@ -1692,23 +1679,6 @@ input {
   font-size: 17px;
   line-height: 1.78;
   color: var(--ink-secondary);
-}
-
-.story-flow-cta {
-  padding: 10px 20px;
-  border-radius: 999px;
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  color: var(--paper-elevated);
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: opacity 0.16s ease, transform 0.12s ease;
-}
-
-.story-flow-cta:hover {
-  opacity: 0.9;
 }
 
 .story-flow-canvas-wrap {
@@ -1795,11 +1765,6 @@ input {
   background: rgba(245, 158, 66, 0.12);
   transform: translateX(4px);
   transition: background-color 0.18s ease, transform 0.22s ease, opacity 0.18s ease;
-}
-
-.story-bar-row-dimmed {
-  opacity: 0.42;
-  transition: opacity 0.18s ease;
 }
 
 .story-bar-row-ref {
@@ -2792,70 +2757,6 @@ input {
   color: var(--vermilion);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.modal-panel {
-  width: 100%;
-  max-width: 560px;
-  max-height: 92vh;
-  display: flex;
-  flex-direction: column;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
-  background: var(--paper-elevated);
-  box-shadow: var(--paper-shadow);
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.modal-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.modal-sub {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-.modal-preview-wrap {
-  padding: 16px 22px;
-  background: var(--paper-wash);
-  overflow-y: auto;
-  display: flex;
-  justify-content: center;
-}
-
-.share-card-preview {
-  display: block;
-  width: 100%;
-  max-width: 390px;
-  height: auto;
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  box-shadow: var(--paper-shadow);
-}
-
-.modal-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 22px 18px;
-  border-top: 1px solid var(--hairline);
 }
 
 .primary-cta-btn {

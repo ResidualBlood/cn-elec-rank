@@ -222,7 +222,7 @@ export function EditorialStatement({
   const inputChars = Math.max(2, Math.min(5, (kwhDraft || '0').length));
 
   return (
-    <section className="editorial-spread-section" id="statement" aria-label="你的电费账单与分享卡片">
+    <section className="editorial-spread-section" id="statement" aria-label="你的电费账单与分享卡片" tabIndex={-1}>
       <div className="editorial-container">
         <div
           ref={spreadRef}

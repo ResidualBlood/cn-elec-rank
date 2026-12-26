@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AmbientPaperBackdrop } from './components/AmbientPaperBackdrop';
 import { ChapterRuler } from './components/ChapterRuler';
 import { EditorialStatement } from './components/EditorialStatement';
@@ -7,10 +7,13 @@ import { ProvinceDrawer } from './components/ProvinceDrawer';
 import { ProvincePickerModal } from './components/ProvincePickerModal';
 import { RankingBoard } from './components/RankingBoard';
 import { ShareCardModal } from './components/ShareCardModal';
-import { StoryChapters, type StoryJumpTarget } from './components/StoryChapters';
+import { StoryChapters } from './components/StoryChapters';
 import { TariffCurveStage } from './components/TariffCurveStage';
 import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { TARIFF_DATASET } from './lib/data';
+import { createBillShareImage } from './lib/share-card';
+import { copyShareText, type ShareImage } from './lib/share-image';
+import { storyScenarioState, type StoryJumpTarget } from './lib/story-state';
 import {
   clampKwh,
   formatKwh,
@@ -43,6 +46,39 @@ function easeOutCubic(progress: number): number {
   return 1 - inv * inv * inv;
 }
 
+function positionShareAnchor(id: string, behavior: ScrollBehavior): (() => void) | undefined {
+  const anchor = document.getElementById(id);
+  if (!anchor) {
+    return;
+  }
+  const hash = window.location.hash;
+  const align = (): void => {
+    if (window.location.hash === hash) {
+      anchor.focus({ preventScroll: true });
+      anchor.scrollIntoView({ behavior, block: 'start' });
+    }
+  };
+  const frame = window.requestAnimationFrame(align);
+  const hero = document.getElementById('curve');
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(align);
+  if (hero) {
+    observer?.observe(hero);
+  }
+  const listening = new AbortController();
+  const options = { capture: true, passive: true, signal: listening.signal };
+  const finish = (): void => {
+    window.cancelAnimationFrame(frame);
+    window.clearTimeout(timer);
+    observer?.disconnect();
+    listening.abort();
+  };
+  const timer = window.setTimeout(finish, 1200);
+  window.addEventListener('pointerdown', finish, options);
+  window.addEventListener('wheel', finish, options);
+  window.addEventListener('keydown', finish, options);
+  return finish;
+}
+
 export function App() {
   const provinces = TARIFF_DATASET.provinces;
   const initialState = useMemo(
@@ -68,7 +104,7 @@ export function App() {
   const [mode, setMode] = useState<CalculationMode>(initialState.mode);
   const [drawerProvinceCode, setDrawerProvinceCode] = useState<string | null>(null);
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
-  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [billShare, setBillShare] = useState<ShareImage | null>(null);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
   const [isKwhTweening, setIsKwhTweening] = useState<boolean>(false);
@@ -81,10 +117,18 @@ export function App() {
   const tweenRafRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const urlSyncTimerRef = useRef<number | null>(null);
+  const storyBillPendingRef = useRef(false);
   const skipNextUrlSyncRef = useRef<boolean>(false);
   const lastSyncedSearchRef = useRef<string>(
     typeof window !== 'undefined' ? window.location.search : '',
   );
+
+  useLayoutEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (window.scrollY === 0 && (id === 'statement' || id.startsWith('story-'))) {
+      return positionShareAnchor(id, 'instant');
+    }
+  }, []);
 
   const showToast = useCallback((message: string): void => {
     setToastMessage(message);
@@ -270,12 +314,32 @@ export function App() {
   );
 
   const shareUrl = useMemo(
-    () => buildShareUrl(urlStatePayload, provinces),
+    () => `${buildShareUrl(urlStatePayload, provinces)}#statement`,
     [provinces, urlStatePayload],
   );
 
+  useLayoutEffect(() => {
+    if (storyBillPendingRef.current) {
+      storyBillPendingRef.current = false;
+      return positionShareAnchor('statement', prefersReducedMotion() ? 'instant' : 'smooth');
+    }
+  }, [urlStatePayload]);
+
   useEffect(() => {
-    const handlePopState = (): void => {
+    const handlePopState = (event: PopStateEvent): void => {
+      const storyReturn = event.state?.storyReturn;
+      if (storyReturn) {
+        window.requestAnimationFrame(() => {
+          const trigger = document.getElementById(storyReturn.buttonId);
+          if (trigger) {
+            trigger.focus({ preventScroll: true });
+            window.scrollBy({
+              top: trigger.getBoundingClientRect().top - storyReturn.viewportTop,
+              behavior: 'instant',
+            });
+          }
+        });
+      }
       if (window.location.search === lastSyncedSearchRef.current) {
         return;
       }
@@ -339,21 +403,21 @@ export function App() {
   }, [isCurveDragging, isKwhTweening, provinces, urlStatePayload]);
 
   const handleCopyShareLink = useCallback(async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast('已复制当前对比链接');
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = shareUrl;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      showToast('已复制当前对比链接');
-    }
+    const copied = await copyShareText(shareUrl);
+    showToast(copied ? '已复制当前对比链接' : '复制不可用，可在分享卡片中手动复制链接');
   }, [shareUrl, showToast]);
+
+  const handleOpenBillShare = (): void => {
+    const visibleBillUrl = `${buildShareUrl({ ...urlStatePayload, monthlyKwh }, provinces)}#statement`;
+    setBillShare(createBillShareImage({
+      selected: selectedResult,
+      ranked,
+      monthlyKwh,
+      mode,
+      insight: insights[0],
+      shareUrl: visibleBillUrl,
+    }));
+  };
 
   const handleSelectPrimaryProvince = useCallback((code: string): void => {
     setSelectedProvinceCode(code);
@@ -413,20 +477,35 @@ export function App() {
     }, 40);
   };
 
-  const handleStoryJumpToHero = (target: StoryJumpTarget): void => {
-    setSelectedProvinceCode(target.provinceCode);
-    if (target.regionId) {
-      setSelectedRegions((prev) => ({
-        ...prev,
-        [target.provinceCode]: target.regionId!,
-      }));
+  const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement): void => {
+    const scenario = storyScenarioState(target);
+    const query = serializeUrlState(scenario, provinces);
+    if (urlSyncTimerRef.current !== null) {
+      window.clearTimeout(urlSyncTimerRef.current);
+      urlSyncTimerRef.current = null;
     }
-    setMode(target.mode);
-    animateKwhTo(target.kwh);
-    document.getElementById('curve')?.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
+    const { pathname, hash } = window.location;
+    const previousQuery = serializeUrlState(urlStatePayload, provinces);
+    try {
+      window.history.replaceState(
+        {
+          ...window.history.state,
+          storyReturn: { buttonId: trigger.id, viewportTop: trigger.getBoundingClientRect().top },
+        },
+        '',
+        `${pathname}${previousQuery}${hash}`,
+      );
+      window.history.pushState(null, '', `${pathname}${query}#statement`);
+      lastSyncedSearchRef.current = query;
+    } catch {
+      lastSyncedSearchRef.current = window.location.search;
+    }
+    storyBillPendingRef.current = true;
+    setSelectedProvinceCode(scenario.provinceCode);
+    setSelectedRegions(scenario.selectedRegions);
+    setCompareProvinceCode(scenario.compareCode);
+    setMode(scenario.mode);
+    setKwhImmediate(scenario.monthlyKwh);
   };
 
   const topProvince = ranked[0];
@@ -737,7 +816,7 @@ export function App() {
           onOpenProvincePicker={() => setPickerMode('select')}
           onOpenComparePicker={() => setPickerMode('compare')}
           onClearCompare={() => setCompareProvinceCode(null)}
-          onOpenShareCard={() => setShareModalOpen(true)}
+          onOpenShareCard={handleOpenBillShare}
           onCopyShareLink={handleCopyShareLink}
           onOpenProvinceDetail={setDrawerProvinceCode}
           onApplyInsightAction={handleApplyInsightAction}
@@ -745,7 +824,7 @@ export function App() {
 
         <StoryChapters
           provinces={provinces}
-          onJumpToHero={handleStoryJumpToHero}
+          onViewBill={handleStoryViewBill}
         />
 
         <RankingBoard
@@ -797,20 +876,7 @@ export function App() {
         onSelectRegion={handleSelectRegion}
       />
 
-      <ShareCardModal
-        open={shareModalOpen}
-        payload={{
-          selected: selectedResult,
-          ranked,
-          monthlyKwh,
-          mode,
-          insight: insights[0],
-          shareUrl,
-        }}
-        onClose={() => setShareModalOpen(false)}
-        onCopyLink={handleCopyShareLink}
-        onNotify={showToast}
-      />
+      {billShare && <ShareCardModal card={billShare} onClose={() => setBillShare(null)} />}
 
       {toastMessage && (
         <div
