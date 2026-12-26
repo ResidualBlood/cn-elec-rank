@@ -63,8 +63,8 @@
 
 .story-detail-facts {
   display: grid;
-  gap: 4px 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr));
+  gap: 4px 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 75px), 1fr));
 }
 
 .story-detail-facts > div {
@@ -77,6 +77,12 @@
   color: var(--ink-secondary);
 }
 
+.story-detail-fact-note {
+  margin-inline-start: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .story-detail-facts dd {
   margin: 1px 0 0;
   color: var(--ink);
@@ -85,7 +91,31 @@
 }
 
 .story-detail-method {
+  color: var(--ink-secondary);
   font-size: 13px;
+}
+
+.story-detail-actions {
+  display: grid;
+  align-items: start;
+}
+
+.story-detail-actions > * {
+  grid-area: 1 / 1;
+}
+
+.story-detail-notes summary {
+  box-sizing: border-box;
+  width: max-content;
+  min-height: 44px;
+  margin-inline-start: auto;
+  padding: 10px 4px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.story-detail-notes p + p {
+  margin: 4px 0 8px;
 }
 
 .story-action {
@@ -101,6 +131,7 @@
 }
 
 .story-action-bill {
+  z-index: 1;
   justify-self: start;
   color: var(--vermilion);
 }
@@ -157,6 +188,33 @@
 
 .story-flow-canvas-wrap .story-flow-canvas {
   height: 356px;
+}
+
+@media (max-width: 720px) {
+  .story-chapters-band .story-split-grid {
+    gap: 14px;
+  }
+
+  .story-chapters-band :is(.story-text-col, .story-flow-head-copy, .story-prose) {
+    gap: 8px;
+  }
+
+  .story-chapters-band .story-flow-head {
+    margin-bottom: 14px;
+  }
+
+  .story-detail {
+    gap: 2px;
+    padding: 4px 10px 0;
+  }
+
+  .story-detail-facts {
+    font-size: 13px;
+  }
+
+  .story-detail-facts > div {
+    padding: 2px 0;
+  }
 }
 
 @media (max-width: 679px) {

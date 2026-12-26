@@ -54,6 +54,7 @@ export function useStoryDisclosure<Key extends string>(initialKey: Key | null, p
 export interface StoryFact {
   label: string;
   value: string;
+  note?: string;
 }
 
 interface StoryDetailProps {
@@ -75,24 +76,32 @@ export function StoryDetail({ id, title, explanation, method, facts, onClose, on
           收起
         </button>
       </div>
-      <p>{explanation}</p>
       <dl className="story-detail-facts">
         {facts.map((fact) => (
           <div key={fact.label}>
-            <dt>{fact.label}</dt>
+            <dt>
+              {fact.label}
+              {fact.note && <span className="story-detail-fact-note tnum">{fact.note}</span>}
+            </dt>
             <dd className="tnum">{fact.value}</dd>
           </div>
         ))}
       </dl>
-      <p className="story-detail-method">{method}</p>
-      <button
-        id={`${id}-bill`}
-        type="button"
-        className="story-action story-action-bill"
-        onClick={(event) => onViewBill(event.currentTarget)}
-      >
-        用此条件看账单 <span aria-hidden="true">→</span>
-      </button>
+      <div className="story-detail-actions">
+        <button
+          id={`${id}-bill`}
+          type="button"
+          className="story-action story-action-bill"
+          onClick={(event) => onViewBill(event.currentTarget)}
+        >
+          用此条件看账单 <span aria-hidden="true">→</span>
+        </button>
+        <details key={title} className="story-detail-notes">
+          <summary>计算说明</summary>
+          <p>{explanation}</p>
+          <p className="story-detail-method">{method}</p>
+        </details>
+      </div>
     </section>
   );
 }

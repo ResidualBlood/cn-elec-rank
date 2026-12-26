@@ -38,6 +38,7 @@ export function createBillShareImage(payload: ShareCardPayload & { shareUrl: str
   return {
     title: '分享我的电费账单',
     subtitle: `${name} · ${getModeLabel(mode)} · ${formatKwh(monthlyKwh)} 度/月`,
+    destination: '这份电费账单',
     alt: `${name}电费账单，${formatKwh(monthlyKwh)} 度，¥${formatYuan(selected.monthlyBill)}`,
     fileName: `cn-elec-rank-${selected.province.code.toLowerCase()}-${Math.round(monthlyKwh)}kwh-${mode}.png`,
     url: shareUrl,

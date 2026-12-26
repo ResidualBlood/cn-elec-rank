@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { CurveIntro } from '../lib/curve-intro';
 import { formatKwh, formatProvinceWithRegion } from '../lib/format';
 import type { CalculationMode, ProvinceTariff, RankedProvinceResult } from '../lib/tariff-calc';
@@ -144,10 +144,12 @@ export function HeroLiveSentence({
 }
 
 export function HeroKwhPresets({
+  children,
   intro,
   targetKwh,
   onSelect,
 }: {
+  children: ReactNode;
   intro: CurveIntro;
   targetKwh: number;
   onSelect: (kwh: number) => void;
@@ -171,6 +173,7 @@ export function HeroKwhPresets({
           </button>
         );
       })}
+      {children}
     </div>
   );
 }

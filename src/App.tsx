@@ -9,11 +9,13 @@ import { ProvincePickerModal } from './components/ProvincePickerModal';
 import { RankingBoard } from './components/RankingBoard';
 import { ShareCardModal } from './components/ShareCardModal';
 import { StoryChapters } from './components/StoryChapters';
+import { StoryPreview } from './components/StoryPreview';
 import { computeCurveXMax, computeProvinceCrossovers } from './lib/curve-data';
 import { canPlayCurveIntro, createCurveIntro } from './lib/curve-intro';
 import { TARIFF_DATASET } from './lib/data';
 import { createBillShareImage } from './lib/share-card';
 import { copyShareText, type ShareImage } from './lib/share-image';
+import { buildStoryData } from './lib/story-charts';
 import { storyScenarioState, type StoryJumpTarget, type StoryOrigin } from './lib/story-state';
 import {
   clampKwh,
@@ -86,6 +88,7 @@ function positionShareAnchor(id: string, behavior: ScrollBehavior): (() => void)
 
 export function App() {
   const provinces = TARIFF_DATASET.provinces;
+  const storyData = useMemo(() => buildStoryData(provinces), [provinces]);
   const initialState = useMemo(
     () =>
       parseUrlState(
@@ -116,6 +119,7 @@ export function App() {
   const [pickerMode, setPickerMode] = useState<'select' | 'compare' | null>(null);
   const [shareCard, setShareCard] = useState<ShareImage | null>(null);
   const [storyReturn, setStoryReturn] = useState<StoryReturn | null>(null);
+  const [previewOrigin, setPreviewOrigin] = useState<StoryOrigin | null>(null);
   const [sourcesExpanded, setSourcesExpanded] = useState<boolean>(false);
   const [isCurveDragging, setIsCurveDragging] = useState<boolean>(false);
   const [hasDraggedCurve, setHasDraggedCurve] = useState(false);
@@ -517,6 +521,11 @@ export function App() {
     }, 40);
   };
 
+  const handleOpenStoryPreview = useCallback((origin: StoryOrigin): void => {
+    curveIntro.stop();
+    setPreviewOrigin({ ...origin });
+  }, [curveIntro]);
+
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
     const query = serializeUrlState(scenario, provinces);
@@ -544,6 +553,7 @@ export function App() {
       lastSyncedSearchRef.current = window.location.search;
     }
     setStoryReturn(null);
+    setPreviewOrigin(null);
     storyBillPendingRef.current = true;
     setSelectedProvinceCode(scenario.provinceCode);
     setSelectedRegions(scenario.selectedRegions);
@@ -556,6 +566,13 @@ export function App() {
   const bottomProvince = ranked[ranked.length - 1];
   const ref3PersonKwh = calcThreePersonReferenceKwh(selectedProvince.yearbookPerCapita2023);
   const leadInsight = insights[0];
+  const leadAction = leadInsight?.action;
+  const actionProvince = leadAction?.provinceCode
+    ? storyData.provincesByCode.get(leadAction.provinceCode)?.province
+    : undefined;
+  const leadActionLabel = leadAction && actionProvince && !leadAction.label.includes(actionProvince)
+    ? `${actionProvince} · ${leadAction.label}`
+    : leadAction?.label;
 
   return (
     <>
@@ -743,25 +760,7 @@ export function App() {
               </div>
 
               <div className="hero-controls-right">
-                {leadInsight && (
-                  <div className="hero-observation-line">
-                    {leadInsight.action ? (
-                      <button
-                        type="button"
-                        className="hero-observation-btn"
-                        data-testid="hero-insight-btn"
-                        onClick={() => handleApplyInsightAction(leadInsight.action!)}
-                      >
-                        <span className="hero-observation-text">{leadInsight.headline}</span>
-                        <span className="hero-observation-arrow">
-                          {leadInsight.action.label} →
-                        </span>
-                      </button>
-                    ) : (
-                      <p className="hero-observation-static">{leadInsight.headline}</p>
-                    )}
-                  </div>
-                )}
+                <StoryPreview data={storyData} onOpen={handleOpenStoryPreview} />
 
                 <div className="hero-mode-ref-row">
                   <div className="season-pill-track" role="tablist" aria-label="季节口径">
@@ -794,7 +793,19 @@ export function App() {
                   </button>
                 </div>
 
-                <HeroKwhPresets intro={curveIntro} targetKwh={targetKwh} onSelect={animateKwhTo} />
+                <HeroKwhPresets intro={curveIntro} targetKwh={targetKwh} onSelect={animateKwhTo}>
+                  {leadAction && (
+                    <button
+                      type="button"
+                      className="story-preview-shortcut"
+                      data-testid="hero-insight-btn"
+                      title={leadInsight.headline}
+                      onClick={() => handleApplyInsightAction(leadAction)}
+                    >
+                      {leadActionLabel} <span aria-hidden="true">→</span>
+                    </button>
+                  )}
+                </HeroKwhPresets>
               </div>
             </div>
           </div>
@@ -828,7 +839,8 @@ export function App() {
 
         <StoryChapters
           provinces={provinces}
-          returnOrigin={storyReturn?.origin ?? null}
+          data={storyData}
+          returnOrigin={previewOrigin ?? storyReturn?.origin ?? null}
           onViewBill={handleStoryViewBill}
           onShare={setShareCard}
         />

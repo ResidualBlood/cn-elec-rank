@@ -922,49 +922,6 @@ input {
   text-align: right;
 }
 
-.hero-observation-line {
-  max-width: 100%;
-}
-
-.hero-observation-btn {
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: baseline;
-  gap: 8px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  text-align: right;
-  cursor: pointer;
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 1.55;
-}
-
-.hero-observation-text {
-  text-decoration: underline;
-  text-decoration-color: rgba(200, 75, 49, 0.55);
-  text-underline-offset: 5px;
-}
-
-.hero-observation-arrow {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vermilion);
-  white-space: nowrap;
-}
-
-.hero-observation-btn:hover .hero-observation-text {
-  text-decoration-color: var(--vermilion);
-}
-
-.hero-observation-static {
-  margin: 0;
-  font-size: 15px;
-  color: var(--ink-secondary);
-}
-
 .hero-mode-ref-row {
   display: flex;
   flex-wrap: wrap;
@@ -2892,11 +2849,6 @@ input {
     text-align: left;
   }
 
-  .hero-observation-btn {
-    justify-content: flex-start;
-    text-align: left;
-  }
-
   .hero-mode-ref-row,
   .hero-kwh-presets {
     justify-content: flex-start;
@@ -2979,6 +2931,24 @@ input {
 
   .curve-stage-hint {
     padding: 0 18px;
+  }
+
+  .hero-controls-strip {
+    gap: 10px;
+    padding-top: 10px;
+  }
+
+  .quick-prov-pills {
+    flex: 0 0 100%;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 2px 2px 4px;
+    scrollbar-width: thin;
+  }
+
+  .quick-prov-pills .editorial-pill {
+    flex-shrink: 0;
   }
 
   .editorial-spread-section,

@@ -41,6 +41,16 @@ export const REVERSAL_CODES = [
 
 export const FLOW_MAX_KWH = 600;
 
+export function buildStoryData(provinces: readonly ProvinceTariff[]) {
+  const provincesByCode = new Map(provinces.map((province) => [province.code, province]));
+  return {
+    provincesByCode,
+    reversal: buildReversalData(provinces, provincesByCode),
+    flow: buildFlowData(provinces, provincesByCode),
+    subregions: buildSubregionData(provincesByCode),
+  };
+}
+
 export function buildReversalData(provinces: readonly ProvinceTariff[], provincesByCode: ReadonlyMap<string, ProvinceTariff>) {
   const ranked200 = rankProvinces(provinces, 200, 'annual_avg');
   const ranked400 = rankProvinces(provinces, 400, 'annual_avg');
