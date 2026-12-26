@@ -458,7 +458,7 @@ input {
 }
 
 [data-curve-explored="true"] .hero-title-line:last-child {
-  transform: translate(3.57em, -1.08em) scale(0.6);
+  transform: translate(2.97em, -1.08em) scale(0.6);
 }
 
 .curve-stage-wrap {

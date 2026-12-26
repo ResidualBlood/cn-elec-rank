@@ -53,6 +53,7 @@ export function RankingBoard({
   const [filter, setFilter] = useState<FilterType>('all');
   const headRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const listInViewportRef = useRef(typeof IntersectionObserver === 'undefined');
   const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const lastOrderKeyRef = useRef<string>('');
   const lastFilterRef = useRef<FilterType>('all');
@@ -62,6 +63,18 @@ export function RankingBoard({
   const flipRafRef = useRef<number | null>(null);
   const headRevealed = useScrollReveal(headRef);
 
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      listInViewportRef.current = entry.isIntersecting;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+
   const visibleRows = useMemo(
     () => ranked.filter((item) => matchesFilter(item, filter)),
     [ranked, filter],
@@ -70,7 +83,7 @@ export function RankingBoard({
   const orderKey = visibleRows.map((item) => item.province.code).join(',');
 
   if (
-    typeof window !== 'undefined' &&
+    listInViewportRef.current &&
     lastOrderKeyRef.current !== '' &&
     lastFilterRef.current === filter &&
     lastOrderKeyRef.current !== orderKey
@@ -90,7 +103,7 @@ export function RankingBoard({
     lastFilterRef.current = filter;
     lastOrderKeyRef.current = orderKey;
 
-    if (filterChanged || !orderChanged || prefersReducedMotion()) {
+    if (!listInViewportRef.current || filterChanged || !orderChanged || prefersReducedMotion()) {
       prevTopsRef.current.clear();
       return;
     }

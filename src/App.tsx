@@ -245,19 +245,22 @@ export function App() {
     [ranked, effectiveCompareCode],
   );
 
+  const compareProvince = compareResult?.province;
+  const compareRegionId = compareResult?.region.id;
+  const compareXMax = computeCurveXMax(monthlyKwh);
   const compareCrossovers = useMemo(() => {
-    if (!compareResult) {
+    if (!compareProvince) {
       return [];
     }
     return computeProvinceCrossovers(
       selectedResult.province,
       selectedResult.region.id,
-      compareResult.province,
-      compareResult.region.id,
+      compareProvince,
+      compareRegionId,
       mode,
-      computeCurveXMax(monthlyKwh),
+      compareXMax,
     );
-  }, [compareResult, mode, monthlyKwh, selectedResult.province, selectedResult.region.id]);
+  }, [compareProvince, compareRegionId, compareXMax, mode, selectedResult.province, selectedResult.region.id]);
 
   const urlStatePayload = useMemo(
     () => ({
@@ -514,8 +517,8 @@ export function App() {
                 2026 年 12 月 · 31 省发改委与电网官方文件核验
               </p>
               <h1 className="hero-display-title">
-                <span className="hero-title-line">同样一度电，</span>
-                <span className="hero-title-line">31 省各有电价</span>
+                <span className="hero-title-line">同样用电，</span>
+                <span className="hero-title-line">哪里更贵？</span>
               </h1>
             </div>
 
@@ -525,6 +528,7 @@ export function App() {
               selectedResult={selectedResult}
               compareResult={compareResult}
               monthlyKwh={monthlyKwh}
+              explored={hasDraggedCurve}
               mode={mode}
               onChangeKwh={setKwhImmediate}
               onSelectProvince={handleSelectPrimaryProvince}
