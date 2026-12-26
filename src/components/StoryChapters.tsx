@@ -35,6 +35,7 @@ import { calcProvinceBill, resolveRegion, type ProvinceTariff } from '../lib/tar
 import { buildShareUrl, parseUrlState } from '../lib/url-state';
 import { prefersReducedMotion, useScrollReveal } from '../lib/useScrollReveal';
 import { StoryDetail, useStoryDisclosure } from './StoryDetail';
+import { useChapterReading } from './useChapterReading';
 import './story-interactions.css';
 
 interface StoryChaptersProps {
@@ -59,6 +60,25 @@ const SANS_FONT =
   '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 const MONO_FONT =
   '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+const REVERSAL_VIEW = { width: 640, height: 350, left: 56, right: 64, top: 28, bottom: 38 };
+const REVERSAL_PLOT_WIDTH = REVERSAL_VIEW.width - REVERSAL_VIEW.left - REVERSAL_VIEW.right;
+
+function reversalRatio(x: number, width: number): number {
+  return (x / width * REVERSAL_VIEW.width - REVERSAL_VIEW.left) / REVERSAL_PLOT_WIDTH;
+}
+
+function flowPlotBounds(width: number) {
+  const compact = width < 680;
+  const margin = Math.max(56, Math.min(140, width * 0.065));
+  const left = compact ? 42 : margin;
+  const right = compact ? 20 : margin;
+  return { compact, left, width: width - left - right };
+}
+
+function flowRatio(x: number, width: number): number {
+  const plot = flowPlotBounds(width);
+  return (x - plot.left) / plot.width;
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -103,8 +123,6 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
   const act2Revealed = useScrollReveal(act2Ref);
   const act3Revealed = useScrollReveal(act3Ref);
 
-  const [act1HoverKwh, setAct1HoverKwh] = useState<number | null>(null);
-  const [act2HoverKwh, setAct2HoverKwh] = useState<number | null>(null);
   const flowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const flowWrapRef = useRef<HTMLDivElement | null>(null);
   const flowRedrawRef = useRef<(() => void) | null>(null);
@@ -160,16 +178,26 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
   const act1Focus = reversal.selection?.key ?? null;
   const act2Focus = flow.selection?.key ?? null;
   const act3Focus = bars.selection?.key ?? null;
-  const act1ReadKwh = act1Focus ? 400 : act1HoverKwh;
-  const act2ReadKwh = act2Focus ? act2Data.at400.kwh : (act2HoverKwh ?? act2Data.at400.kwh);
-  const flowFocusRef = useRef({ kwh: act2ReadKwh, code: act2Focus });
-  flowFocusRef.current = { kwh: act2ReadKwh, code: act2Focus };
+  const act1AnchorKwh = act1Data.sh400.monthlyKwh;
+  const act2AnchorKwh = act2Data.at400.kwh;
+  const { kwh: act1ProbeKwh, reset: resetAct1Reading, attributes: act1Reading } =
+    useChapterReading(REVERSAL_MAX_KWH, act1AnchorKwh, reversalRatio);
+  const { kwh: act2ProbeKwh, reset: resetAct2Reading, attributes: act2Reading } =
+    useChapterReading(FLOW_MAX_KWH, act2AnchorKwh, flowRatio);
+  const act1ReadKwh = act1ProbeKwh ?? (act1Focus ? act1AnchorKwh : null);
+  const act2ReadKwh = act2ProbeKwh ?? act2AnchorKwh;
+  const act2Snapshot = useMemo(
+    () => act2ReadKwh === act2AnchorKwh ? act2Data.at400 : getFlowPoint(provinces, provincesByCode, act2ReadKwh),
+    [act2AnchorKwh, act2Data, act2ReadKwh, provinces, provincesByCode],
+  );
+  const flowFocusRef = useRef({ point: act2Snapshot, code: act2Focus });
 
-  useEffect(() => {
-    if (prefersReducedMotion()) {
-      flowRedrawRef.current?.();
-    }
-  }, [act2Focus, act2ReadKwh]);
+  useLayoutEffect(resetAct1Reading, [act1Focus, entrySelections, resetAct1Reading]);
+  useLayoutEffect(resetAct2Reading, [act2Focus, entrySelections, resetAct2Reading]);
+  useLayoutEffect(() => {
+    flowFocusRef.current = { point: act2Snapshot, code: act2Focus };
+    flowRedrawRef.current?.();
+  }, [act2Focus, act2Snapshot]);
 
   const storyShareUrl = (chapter: StoryChapterId, target: StoryJumpTarget): string =>
     `${buildShareUrl(storyScenarioState(target), provinces)}#${chapter}`;
@@ -186,7 +214,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     }
 
     const particles = createFlowParticles();
-    let width = Math.max(320, Math.round(wrap.getBoundingClientRect().width));
+    let width = canvas.getBoundingClientRect().width;
     let height = canvas.clientHeight;
     let dpr = Math.min(2, window.devicePixelRatio || 1);
     let rafId: number | null = null;
@@ -218,8 +246,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     };
 
     const resize = (): void => {
-      const rect = wrap.getBoundingClientRect();
-      width = Math.max(320, Math.round(rect.width));
+      width = canvas.getBoundingClientRect().width;
       height = canvas.clientHeight;
       dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(width * dpr);
@@ -231,12 +258,9 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
 
     const drawFrame = (now: number, dt: number): void => {
       const sec = now * 0.001;
-      const compact = width < 680;
-      const padL = compact ? 42 : Math.max(56, Math.min(140, width * 0.065));
-      const padR = compact ? 20 : Math.max(56, Math.min(140, width * 0.065));
+      const { compact, left: padL, width: plotW } = flowPlotBounds(width);
       const padT = 32;
       const padB = 42;
-      const plotW = Math.max(120, width - padL - padR);
       const plotH = Math.max(120, height - padT - padB);
 
       const xOf = (kwh: number): number => padL + (kwh / FLOW_MAX_KWH) * plotW;
@@ -429,9 +453,8 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         ctx.fillText(`新疆一口价 ¥${last.xjPrice.toFixed(2)}`, padL + plotW - 140, yOf(last.xjPrice) - 6);
       }
 
-      const { kwh: focusKwh, code: focusCode } = flowFocusRef.current;
-      const hx = xOf(focusKwh);
-      const hs = sampleFlow(focusKwh / FLOW_MAX_KWH);
+      const { point: hs, code: focusCode } = flowFocusRef.current;
+      const hx = xOf(hs.kwh);
       ctx.save();
       ctx.beginPath();
       ctx.setLineDash([3, 3]);
@@ -569,10 +592,8 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     };
   }, [act2Data]);
 
-  const act1SvgW = 640;
-  const act1SvgH = 350;
-  const act1Pad = { left: 56, right: 64, top: 28, bottom: 38 };
-  const act1PlotW = act1SvgW - act1Pad.left - act1Pad.right;
+  const { width: act1SvgW, height: act1SvgH, ...act1Pad } = REVERSAL_VIEW;
+  const act1PlotW = REVERSAL_PLOT_WIDTH;
   const act1PlotH = act1SvgH - act1Pad.top - act1Pad.bottom;
   const act1X = (kwh: number): number =>
     act1Pad.left + (kwh / REVERSAL_MAX_KWH) * act1PlotW;
@@ -597,7 +618,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
     return new Map(laidOut.map((item) => [item.provinceCode, item.y]));
   }, [act1Data]);
 
-  const act1HoverSnapshot = useMemo(() => {
+  const act1Snapshot = useMemo(() => {
     if (act1ReadKwh === null) {
       return null;
     }
@@ -613,11 +634,15 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
       };
     }).sort((a, b) => b.avgPrice - a.avgPrice);
   }, [act1ReadKwh, provincesByCode]);
-
-  const act2HoverSnapshot = useMemo(
-    () => act2ReadKwh === act2Data.at400.kwh ? act2Data.at400 : getFlowPoint(provinces, provincesByCode, act2ReadKwh),
-    [act2Data, act2ReadKwh, provinces, provincesByCode],
-  );
+  const act1ReadingText = [
+    `${act1Reading['aria-valuenow']} 度/月`,
+    ...(act1Snapshot?.map((item) => `${item.name}月费 ${formatYuan(item.monthlyBill)} 元`) ?? []),
+  ].join('，');
+  const act2ReadingText = [
+    `${act2ReadKwh} 度/月`,
+    `西藏月费 ${formatYuan(act2Snapshot.xzBill)} 元`,
+    `新疆月费 ${formatYuan(act2Snapshot.xjBill)} 元`,
+  ].join('，');
 
   const reversalDetails = (focus: ReversalStoryFocus) => {
     const scene = reversalScene(act1Data, focus);
@@ -712,19 +737,11 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
             >
               <svg
                 viewBox={`0 0 ${act1SvgW} ${act1SvgH}`}
-                className="story-reversal-svg"
-                role="img"
-                aria-label="海南、河南、上海、青海、北京 0 至 600 度折合均价反转折线图"
-                onMouseMove={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  if (rect.width <= 0 || act1Focus) {
-                    return;
-                  }
-                  const lx = ((event.clientX - rect.left) / rect.width) * act1SvgW;
-                  const ratio = Math.max(0, Math.min(1, (lx - act1Pad.left) / act1PlotW));
-                  setAct1HoverKwh(Math.round((ratio * REVERSAL_MAX_KWH) / 5) * 5);
-                }}
-                onMouseLeave={() => setAct1HoverKwh(null)}
+                className="story-reversal-svg story-chart-input"
+                aria-label="反转图月用电量，全年均摊"
+                aria-description="横移或按方向键读数"
+                aria-valuetext={act1ReadingText}
+                {...act1Reading}
               >
 
                 {[0.4, 0.5, 0.6, 0.7, 0.8].map((tick) => {
@@ -900,7 +917,7 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                       strokeWidth="1"
                       strokeDasharray="3 3"
                     />
-                    {act1HoverSnapshot?.map((item) => (
+                    {act1Snapshot?.map((item) => (
                       <circle
                         key={item.code}
                         cx={act1X(act1ReadKwh)}
@@ -915,14 +932,19 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
                 )}
               </svg>
 
-              {act1ReadKwh !== null && act1HoverSnapshot && (
+              {act1ReadKwh !== null && act1Snapshot && (
                 <div
                   className="story-hover-readout"
                   data-testid="story-act1-tooltip"
                 >
-                  <span className="story-hover-kwh tnum">{act1ReadKwh} 度/月</span>
+                  <span className="story-hover-kwh tnum">
+                    {act1ProbeKwh !== null && '临时读数 · '}{act1ReadKwh} 度/月
+                  </span>
+                  {act1ProbeKwh !== null && (
+                    <span className="story-reading-origin">分享采用{act1Focus === 'QH' ? '青海' : '上海'} {act1AnchorKwh} 度</span>
+                  )}
                   <div className="story-hover-list">
-                    {act1HoverSnapshot.map((item) => (
+                    {act1Snapshot.map((item) => (
                       <span key={item.code} className="story-hover-chip tnum">
                         <i style={{ backgroundColor: item.color }} />
                         {item.name} {formatPrice(item.avgPrice)} 元/度 · ¥{formatYuan(item.monthlyBill)}
@@ -1003,46 +1025,38 @@ export function StoryChapters({ provinces, data, entrySelections, onSelectionCha
         >
           <canvas
             ref={flowCanvasRef}
-            className="story-flow-canvas"
+            className="story-flow-canvas story-chart-input"
             data-testid="story-flow-canvas"
             data-story-focus={act2Focus ?? undefined}
-            aria-label="全国最高与均价阶梯上升波浪对比西藏7月丰水期倒阶梯下降点彩流"
-            onPointerMove={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (rect.width <= 0 || event.pointerType === 'touch' || act2Focus) {
-                return;
-              }
-              const compact = rect.width < 680;
-              const padL = compact ? 42 : Math.max(56, Math.min(140, rect.width * 0.065));
-              const padR = compact ? 20 : Math.max(56, Math.min(140, rect.width * 0.065));
-              const plotW = Math.max(120, rect.width - padL - padR);
-              const lx = event.clientX - rect.left;
-              const ratio = Math.max(0, Math.min(1, (lx - padL) / plotW));
-              setAct2HoverKwh(Math.round((ratio * FLOW_MAX_KWH) / 5) * 5);
-            }}
-            onPointerLeave={() => setAct2HoverKwh(null)}
+            aria-label="倒阶梯图月用电量，7 月夏季"
+            aria-description="横移或按方向键读数"
+            aria-valuetext={act2ReadingText}
+            {...act2Reading}
           />
 
           <div className="editorial-container">
             <div className="story-flow-hud tnum" data-testid="story-flow-hud">
               <span className="story-flow-hud-kwh">
-                {act2Focus ? (act2Focus === 'XZ' ? '查看西藏' : '查看新疆') : act2HoverKwh !== null ? '悬停刻度' : '默认聚焦'} ·{' '}
-                <strong>{formatKwh(act2HoverSnapshot.kwh)} 度/月</strong>
+                {act2ProbeKwh !== null ? '临时读数' : act2Focus === 'XZ' ? '查看西藏' : act2Focus === 'XJ' ? '查看新疆' : '默认聚焦'} ·{' '}
+                <strong>{formatKwh(act2Snapshot.kwh)} 度/月</strong>
               </span>
+              {act2ProbeKwh !== null && (
+                <span className="story-reading-origin">分享采用{act2Focus === 'XJ' ? '新疆' : '西藏'} {act2AnchorKwh} 度</span>
+              )}
               <span className="story-flow-hud-item story-hud-warm">
-                全国最高 ({act2HoverSnapshot.maxProvName}) {formatPrice(act2HoverSnapshot.maxPrice)} 元/度 · ¥
-                {formatYuan(act2HoverSnapshot.maxBill)}
+                全国最高 ({act2Snapshot.maxProvName}) {formatPrice(act2Snapshot.maxPrice)} 元/度 · ¥
+                {formatYuan(act2Snapshot.maxBill)}
               </span>
               <span className="story-flow-hud-item story-hud-muted">
-                31 省均值 {formatPrice(act2HoverSnapshot.meanPrice)}元/度
+                31 省均值 {formatPrice(act2Snapshot.meanPrice)}元/度
               </span>
               <span className="story-flow-hud-item story-hud-jade">
-                西藏 7 月 {formatPrice(act2HoverSnapshot.xzPrice)}元/度 · ¥
-                {formatYuan(act2HoverSnapshot.xzBill)}
+                西藏 7 月 {formatPrice(act2Snapshot.xzPrice)}元/度 · ¥
+                {formatYuan(act2Snapshot.xzBill)}
               </span>
               <span className="story-flow-hud-item story-hud-cool">
-                新疆一口价 {formatPrice(act2HoverSnapshot.xjPrice)}元/度 · ¥
-                {formatYuan(act2HoverSnapshot.xjBill)}
+                新疆一口价 {formatPrice(act2Snapshot.xjPrice)}元/度 · ¥
+                {formatYuan(act2Snapshot.xjBill)}
               </span>
             </div>
             <div className="story-chart-footer">

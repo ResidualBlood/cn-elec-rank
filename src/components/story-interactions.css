@@ -151,6 +151,21 @@
   margin-left: auto;
 }
 
+.story-chart-input {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+
+.story-chart-input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.story-reading-origin {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
 .story-chapters-band .story-bar-row-highlighted {
   transform: none;
 }
@@ -180,10 +195,6 @@
   width: 9px;
   height: 3px;
   border-radius: 2px;
-}
-
-.story-flow-canvas-wrap {
-  touch-action: pan-y;
 }
 
 .story-flow-canvas-wrap .story-flow-canvas {

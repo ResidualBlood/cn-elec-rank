@@ -25,6 +25,14 @@ done < "$evidence_dir/browser.out"
 
 直接执行浏览器脚本时，也可用 `--output <仓库外目录>` 保留该次的截图和时序记录。`test-run` 来自远端副本的工作目录和产物无需手工访问。
 
+## 故事预告与章图
+
+```sh
+test-run --where 124 -- 'pnpm build && pnpm test:e2e --suite stories --match "^story exploration" --capture "^explore-"'
+```
+
+`story-exploration.cjs` 在预告保留按钮焦点时记录真实切题，检查暂停、上限后重播与对链接的阅读保护。离屏用例通过 `scrollAboveViewport` 确认预告下缘已超过视口上沿，等可见性观察器更新后再计时。反转和倒阶梯图各用真实鼠标或触摸扫三个点，同时核对读数、SVG 标线和 Canvas 像素。章图在异步样式和字体稳定后，以图在视口中的位置验证横拖。另核对键盘边界、竖滑、指针取消、前后导航和 PNG 实解二维码。触屏走 Chromium 的触摸事件，分享只生成本地卡片。
+
 ## 宣纸长按
 
 ```sh

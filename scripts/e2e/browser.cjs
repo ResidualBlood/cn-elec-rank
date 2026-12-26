@@ -93,6 +93,14 @@ async function at(page, loc, top = 86) {
   await page.waitForTimeout(400);
 }
 
+async function scrollAboveViewport(page, selector) {
+  await page.locator(selector).evaluate(element => window.scrollBy({
+    top: element.getBoundingClientRect().bottom + innerHeight / 4,
+    behavior: 'instant',
+  }));
+  await page.waitForFunction(selector => document.querySelector(selector)?.getBoundingClientRect().bottom <= 0, selector);
+}
+
 
 async function openPage(browser, base, viewport, options = {}) {
   const { motion = 'reduce', system = false, weak = false, suffix = '', beforeNavigation, mobile = viewport.width <= 720 } = options;
@@ -174,4 +182,4 @@ async function decode(page, src) {
 }
 
 
-module.exports = { at, decode, metric, openPage, save, snap, stop, withBrowser };
+module.exports = { at, decode, metric, openPage, save, scrollAboveViewport, snap, stop, withBrowser };

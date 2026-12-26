@@ -12,6 +12,19 @@ const PREVIEW_STEP_MS = 4100;
 const PREVIEW_AXIS_KWH = 600;
 const PREVIEW_TICKS = [0, 200, 400, PREVIEW_AXIS_KWH];
 
+type PreviewPlayback = 'auto' | 'manual' | 'paused';
+type PreviewArea = 'play' | 'content' | null;
+type PreviewInteraction = { hover: PreviewArea; focus: PreviewArea; press: boolean };
+
+function previewArea(target: EventTarget): PreviewArea {
+  return target instanceof Element && target.closest('.story-preview-play') ? 'play' : 'content';
+}
+
+function isPreviewEngaged({ hover, focus, press }: PreviewInteraction, playback: PreviewPlayback): boolean {
+  return press || hover === 'content' || focus === 'content'
+    || (playback === 'auto' && (hover === 'play' || focus === 'play'));
+}
+
 interface StoryPreviewProps {
   data: ReturnType<typeof buildStoryData>;
   provinces: readonly ProvinceTariff[];
@@ -21,11 +34,11 @@ interface StoryPreviewProps {
 export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen }: StoryPreviewProps) {
   const entries = useMemo(() => buildStoryPreviews(data), [data]);
   const rail = useRef<HTMLElement>(null);
-  const interacting = useRef({ hover: false, focus: false, press: false });
-  const [engaged, setEngaged] = useState(false);
+  const interacting = useRef<PreviewInteraction>({ hover: null, focus: null, press: false });
+  const [interaction, setInteractionState] = useState(interacting.current);
   const [index, setIndex] = useState(0);
   const [steps, setSteps] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [playback, setPlayback] = useState<PreviewPlayback>('auto');
   const [visible, setVisible] = useState(false);
   const [hidden, setHidden] = useState(() => document.hidden);
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -33,12 +46,14 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
   const activeUrl = `${buildShareUrl(storyScenarioState(active.target), provinces)}#${active.origin.chapter}`;
   const needlePosition = `${active.target.kwh / PREVIEW_AXIS_KWH * 100}%`;
   const finished = steps >= entries.length;
-  const playing = !paused && !finished;
+  const playing = playback !== 'paused' && !finished;
+  const engaged = isPreviewEngaged(interaction, playback);
 
-  const setInteraction = (key: keyof typeof interacting.current, value: boolean): void => {
-    interacting.current[key] = value;
-    const { hover, focus, press } = interacting.current;
-    setEngaged(hover || focus || press);
+  const setInteraction = <Key extends keyof PreviewInteraction>(key: Key, value: PreviewInteraction[Key]): void => {
+    if (interacting.current[key] !== value) {
+      interacting.current = { ...interacting.current, [key]: value };
+      setInteractionState(interacting.current);
+    }
   };
 
   useEffect(() => {
@@ -49,7 +64,12 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
     );
     observer?.observe(element);
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const syncMotion = (): void => setReduced(motion.matches);
+    const syncMotion = (): void => {
+      if (motion.matches && interacting.current.focus === 'play') {
+        setInteraction('focus', null);
+      }
+      setReduced(motion.matches);
+    };
     const syncVisibility = (): void => setHidden(document.hidden);
     const release = (): void => setInteraction('press', false);
     const abort = new AbortController();
@@ -70,14 +90,13 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
       return;
     }
     const timer = window.setTimeout(() => {
-      const { hover, focus, press } = interacting.current;
-      if (!document.hidden && !hover && !focus && !press) {
+      if (!document.hidden && !isPreviewEngaged(interacting.current, playback)) {
         setIndex((current) => (current + 1) % entries.length);
         setSteps((current) => current + 1);
       }
-    }, steps === 0 ? PREVIEW_FIRST_MS : PREVIEW_STEP_MS);
+    }, playback === 'auto' && steps === 0 ? PREVIEW_FIRST_MS : PREVIEW_STEP_MS);
     return () => window.clearTimeout(timer);
-  }, [playing, engaged, visible, hidden, reduced, entries.length, steps]);
+  }, [playing, playback, engaged, visible, hidden, reduced, entries.length, steps]);
 
   return (
     <section
@@ -86,18 +105,18 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
       aria-label="电价故事预告"
       data-story-tone={active.tone}
       data-in-view={visible && !hidden}
-      onFocusCapture={() => setInteraction('focus', true)}
+      onFocusCapture={(event) => setInteraction('focus', previewArea(event.target))}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
-          setInteraction('focus', false);
+          setInteraction('focus', null);
         }
       }}
-      onPointerEnter={(event) => {
+      onPointerOver={(event) => {
         if (event.pointerType !== 'touch') {
-          setInteraction('hover', true);
+          setInteraction('hover', previewArea(event.target));
         }
       }}
-      onPointerLeave={() => setInteraction('hover', false)}
+      onPointerLeave={() => setInteraction('hover', null)}
       onPointerDown={() => setInteraction('press', true)}
     >
       <a
@@ -140,13 +159,17 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
               className="story-preview-play"
               aria-label={playing ? '暂停故事轮换' : '播放故事轮换'}
               onClick={() => {
-                if (finished) {
+                if (playing) {
+                  setPlayback('paused');
+                } else {
                   setSteps(0);
+                  setPlayback('manual');
                 }
-                setPaused(playing);
               }}
             >
-              <span aria-hidden="true">{playing ? 'Ⅱ' : '▷'}</span>
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <path d={playing ? 'M4 3h2.5v10H4zM9.5 3H12v10H9.5z' : 'M5 2.5 13 8l-8 5.5z'} />
+              </svg>
             </button>
           )}
         </div>
@@ -158,7 +181,7 @@ export const StoryPreview = memo(function StoryPreview({ data, provinces, onOpen
               aria-pressed={index === i}
               onClick={() => {
                 setIndex(i);
-                setPaused(true);
+                setPlayback('paused');
               }}
             >
               {entry.label}

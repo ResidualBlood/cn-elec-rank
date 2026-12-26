@@ -5,6 +5,7 @@ const { parseArgs } = require('node:util');
 const { withBrowser } = require('./browser.cjs');
 const opening = require('./opening.cjs');
 const stories = require('./stories.cjs');
+const exploration = require('./story-exploration.cjs');
 const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
 const drawer = require('./drawer.cjs');
@@ -44,6 +45,11 @@ const storyTests = {
   'desktop previews': check(stories.checkPreview, desktop),
   'phone previews': check(stories.checkPreview, phone),
   'preview pauses': check(stories.checkPreviewPauses),
+  'story exploration desktop preview': check(exploration.previewPlayback, false),
+  'story exploration phone preview': check(exploration.previewPlayback, true),
+  'story exploration mouse and keys': check(exploration.chaptersMouse),
+  'story exploration touch': check(exploration.chaptersTouch),
+  'story exploration preview visibility': exploration.previewVisibility,
 };
 const openingTests = {
   'desktop timeline': check(opening.timeline, desktop),

@@ -99,9 +99,15 @@
 }
 
 .story-preview .story-preview-play {
+  display: grid;
   flex: 0 0 40px;
+  place-items: center;
   min-height: 34px;
   color: var(--ink);
+}
+
+.story-preview .story-preview-play:hover {
+  background: var(--paper-wash);
 }
 
 .story-preview-controls {

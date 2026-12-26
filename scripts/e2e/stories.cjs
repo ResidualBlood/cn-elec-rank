@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
-const { at, decode, metric, openPage, snap } = require('./browser.cjs');
+const { at, decode, metric, openPage, scrollAboveViewport, snap } = require('./browser.cjs');
 
 const chapterCases = [
   { id: 'story-reversal', trigger: 'story-jump-sh-400', graphic: '.story-reversal-svg', select: '[data-story-focus="SH"]', text: '253.80', code: 'SH', kwh: '400', mode: null, bill: '253.80' },
@@ -334,9 +334,11 @@ async function checkPreviewPauses(browser, base) {
   await page.waitForTimeout(8400);
   assert.equal(await selected(), '上海');
   await page.mouse.up();
-  await at(page, page.locator('#statement'), 100);
+  await scrollAboveViewport(page, '.story-preview');
+  await page.waitForFunction(() => document.querySelector('.story-preview').dataset.inView === 'false');
   await page.waitForTimeout(8400);
   assert.equal(await selected(), '上海');
+  assert.ok(await preview.evaluate(element => element.getBoundingClientRect().bottom <= 0));
   await at(page, preview, 610);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
