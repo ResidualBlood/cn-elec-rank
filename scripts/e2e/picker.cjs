@@ -168,6 +168,11 @@ async function checkTouch(browser, base) {
   await mainTrigger(page).tap();
   const opened = await snapshot(page);
   await snap(page, 'picker-phone-open');
+  assert.equal(await dialog(page).locator('[data-pick-province]').evaluateAll(items => items.filter(item => {
+    const area = item.closest('.picker-directory').getBoundingClientRect();
+    const { top, bottom } = item.getBoundingClientRect();
+    return top >= area.top && bottom <= area.bottom;
+  }).length), 31, 'all province names fit the standard phone viewport');
   const cdp = await context.newCDPSession(page);
   const edge = { x: 4, y: 710 };
   await touch(cdp, 'touchStart', edge);
@@ -226,7 +231,7 @@ async function checkWide(browser, base) {
   const session = await openPage(browser, base, { width: 1920, height: 955 }, {
     suffix: '?p=GD&r=GD%3Agd-8&k=400&m=summer_jul&c=SH',
   });
-  const { page, context } = session;
+  const { page } = session;
   const statement = page.locator('#statement');
   const statementMain = statement.getByRole('button', { name: /当前省份 .*，点击切换省份/ });
   const statementCompare = testId(page, 'statement-compare-btn');
@@ -264,6 +269,11 @@ async function checkWide(browser, base) {
   await search(page).fill('gd');
   assert.equal(await preview(page, 'GD'), gdBill);
   assert.match(await readout(page).innerText(), /深圳/);
+  assert.match(await dialog(page).getByRole('status').innerText(), /1 个省份匹配/);
+  const searchBox = await search(page).boundingBox();
+  const matchBox = await choice(page, 'GD').boundingBox();
+  assert.ok(matchBox.x + matchBox.width / 2 > searchBox.x && matchBox.x < searchBox.x + searchBox.width,
+    'the desktop result is horizontally aligned below search');
   await snap(page, 'picker-wide-compare-filter');
   await dialog(page).getByRole('button', { name: '确认选择广东' }).click();
   await dialog(page).waitFor({ state: 'hidden' });

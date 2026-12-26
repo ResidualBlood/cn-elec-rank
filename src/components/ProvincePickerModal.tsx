@@ -198,32 +198,40 @@ export function ProvincePickerModal({
             data-picker-tab
             onClick={onClose}
           >×</button>
-          <input
-            ref={searchRef}
-            className="picker-search"
-            type="text"
-            role="combobox"
-            placeholder="搜索省名、拼音或首字母"
-            aria-label="搜索省份"
-            aria-expanded="true"
-            aria-autocomplete="list"
-            aria-controls={id + '-list'}
-            aria-activedescendant={previewCode && optionId(previewCode)}
-            autoComplete="off"
-            enterKeyHint="go"
-            spellCheck={false}
-            data-picker-tab
-            value={query}
-            onCompositionStart={() => { composingRef.current = true; }}
-            onCompositionEnd={() => { composingRef.current = false; }}
-            onChange={(event) => {
-              setQuery(event.currentTarget.value);
-              setPointedCode(null);
-              setNavigated(false);
-              directoryRef.current?.scrollTo({ top: 0 });
-            }}
-            onKeyDown={navigate}
-          />
+          <div className="picker-search-wrap">
+            <input
+              ref={searchRef}
+              className="picker-search"
+              type="text"
+              role="combobox"
+              placeholder="搜索省名、拼音或首字母"
+              aria-label="搜索省份"
+              aria-expanded="true"
+              aria-autocomplete="list"
+              aria-controls={id + '-list'}
+              aria-activedescendant={previewCode && optionId(previewCode)}
+              autoComplete="off"
+              enterKeyHint="go"
+              spellCheck={false}
+              data-picker-tab
+              value={query}
+              onCompositionStart={() => { composingRef.current = true; }}
+              onCompositionEnd={() => { composingRef.current = false; }}
+              onChange={(event) => {
+                setQuery(event.currentTarget.value);
+                setPointedCode(null);
+                setNavigated(false);
+                directoryRef.current?.scrollTo({ top: 0 });
+              }}
+              onKeyDown={navigate}
+            />
+            {normalized && (
+              <span className="picker-search-feedback" role="status">
+                {matches.length ? `${matches.length} 个省份匹配` : '无匹配结果'}
+                {ambiguous && '，请选择一项'}
+              </span>
+            )}
+          </div>
           <div className="picker-reading-row">
             <div aria-live="polite" aria-atomic="true" data-testid="picker-readout" data-preview-province={previewCode}>
               <div className="picker-context">每月 {formatKwh(monthlyKwh)} 度 · {getModeLabel(mode)}</div>
@@ -256,8 +264,7 @@ export function ProvincePickerModal({
           </div>
           <p className="picker-instructions" id={id + '-instructions'}>
             <span className="picker-instructions-mouse">悬停或用方向键试算，点击或按回车选定</span>
-            <span className="picker-instructions-touch">点按选省，或按住省名滑找，松开选定</span>
-            {ambiguous && <span role="status"> · 多项匹配，请指明省份</span>}
+            <span className="picker-instructions-touch">轻点选省，或按住滑动，松手选定</span>
           </p>
         </header>
         <div
@@ -277,6 +284,7 @@ export function ProvincePickerModal({
             id={id + '-list'}
             className="picker-regions"
             data-filtered={Boolean(normalized)}
+            data-single={matches.length === 1}
             role="listbox"
             aria-label="按大区选择省份"
             aria-activedescendant={previewCode && optionId(previewCode)}

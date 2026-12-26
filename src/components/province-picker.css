@@ -89,8 +89,12 @@ body:has(.picker-dialog[open]) {
   line-height: 1;
 }
 
-.picker-search {
+.picker-search-wrap {
   grid-area: search;
+  min-width: 0;
+}
+
+.picker-search {
   width: 100%;
   min-width: 0;
   height: 44px;
@@ -101,6 +105,13 @@ body:has(.picker-dialog[open]) {
 
 .picker-search::placeholder {
   color: var(--ink-muted);
+}
+
+.picker-search-feedback {
+  display: block;
+  margin: 3px 0 0 14px;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
 }
 
 .picker-reading-row {
@@ -182,10 +193,6 @@ body:has(.picker-dialog[open]) {
   display: none;
 }
 
-.picker-instructions [role="status"] {
-  color: var(--vermilion);
-}
-
 .picker-directory {
   flex: 1;
   min-height: 0;
@@ -220,6 +227,26 @@ body:has(.picker-dialog[open]) {
 
 .picker-regions[data-filtered="true"] .picker-region {
   min-width: min(220px, 100%);
+}
+
+.picker-regions[data-filtered="true"] .picker-provinces {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.picker-regions[data-filtered="true"] .picker-option {
+  min-width: 86px;
+}
+
+@media (min-width: 781px) {
+  .picker-regions[data-filtered="true"] {
+    width: min(60%, 600px);
+    margin-inline: auto 58px;
+  }
+
+  .picker-regions[data-single="true"] {
+    width: max(230px, calc((100% - 6px) * 0.22));
+  }
 }
 
 .picker-region {
