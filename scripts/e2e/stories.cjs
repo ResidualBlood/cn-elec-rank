@@ -101,6 +101,60 @@ async function checkStoryReadability(browser, base) {
   assert.match(summary, /135\.78/);
 }
 
+async function checkStoryHistory(browser, base) {
+  const run = await openPage(browser, base, desktop, { suffix: '?p=JS&k=310' });
+  const { page } = run;
+  const preview = page.locator('.story-preview');
+  const chapter = page.locator('#story-reversal');
+  const detail = chapter.getByTestId('story-detail');
+  await preview.getByRole('button', { name: '上海' }).click();
+  await preview.locator('a').click();
+  await page.waitForURL('**#story-reversal');
+  await detail.getByText('400 度时，上海退至第 7').waitFor();
+  await detail.getByRole('button', { name: '用此条件看账单' }).click();
+  await page.waitForURL('**p=SH&k=400#statement');
+  await preview.getByRole('button', { name: '青海' }).click();
+  await preview.locator('a').click();
+  await page.waitForURL('**#story-reversal');
+  await detail.getByText('400 度时，青海反超北京').waitFor();
+  await page.goBack();
+  await page.waitForURL('**p=SH&k=400#statement');
+  await page.goBack();
+  await page.waitForURL('**p=JS&k=310#story-reversal');
+  assert.match(await detail.innerText(), /400 度时，上海退至第 7/);
+  await chapter.getByRole('button', { name: '分享这张图' }).click();
+  const modal = page.getByTestId('share-card-modal');
+  const url = new URL(await decode(page, await modal.getByTestId('share-card-qr').getAttribute('src')));
+  assert.equal(url.searchParams.get('p'), 'SH');
+  assert.equal(url.hash, '#story-reversal');
+  await modal.getByRole('button', { name: '关闭分享卡片弹窗' }).click();
+  await page.goForward();
+  await page.goForward();
+  await page.waitForURL('**p=SH&k=400#story-reversal');
+  assert.match(await detail.innerText(), /400 度时，青海反超北京/);
+  await run.close();
+}
+
+async function checkModifiedStoryLink(browser, base) {
+  const run = await openPage(browser, base, desktop, { suffix: '?p=SH&k=400' });
+  const { page, context } = run;
+  const preview = page.locator('.story-preview');
+  await preview.getByRole('button', { name: '青海' }).click();
+  const [opened] = await Promise.all([
+    context.waitForEvent('page'),
+    preview.locator('a').click({ modifiers: ['Control'] }),
+  ]);
+  await opened.getByTestId('story-detail').waitFor();
+  const url = new URL(opened.url());
+  assert.equal(url.searchParams.get('p'), 'QH');
+  assert.equal(url.searchParams.get('k'), '400');
+  assert.equal(url.hash, '#story-reversal');
+  assert.match(await opened.getByTestId('story-detail').innerText(), /400 度时，青海反超北京/);
+  assert.equal(new URL(page.url()).search, '?p=SH&k=400');
+  assert.equal(new URL(page.url()).hash, '');
+  await run.close();
+}
+
 const previewChange = (page, label) => page.waitForFunction((name) =>
   document.querySelector('.story-preview [aria-pressed="true"]')?.textContent === name, label, { timeout: 10000 });
 
@@ -519,4 +573,4 @@ async function checkLayouts(browser, base) {
   await run.close();
 }
 
-module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkPreview, checkPreviewPauses, checkShare, checkStoryReadability, desktop, phone };
+module.exports = { checkChapters, checkFastShare, checkFallback, checkLayouts, checkModifiedStoryLink, checkPreview, checkPreviewPauses, checkShare, checkStoryHistory, checkStoryReadability, desktop, phone };

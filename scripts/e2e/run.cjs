@@ -34,6 +34,8 @@ const storyTests = {
   layouts: check(stories.checkLayouts),
   chapters: check(stories.checkChapters),
   'chapter readability': check(stories.checkStoryReadability),
+  'story history entries': check(stories.checkStoryHistory),
+  'modified story link': check(stories.checkModifiedStoryLink),
   'desktop previews': check(stories.checkPreview, desktop),
   'phone previews': check(stories.checkPreview, phone),
   'preview pauses': check(stories.checkPreviewPauses),
