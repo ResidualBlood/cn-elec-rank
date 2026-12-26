@@ -151,8 +151,8 @@ export function buildReversalData(provinces: readonly ProvinceTariff[], province
       avgPrice: qhCrossBj.avgPrice,
       label: `青海反超北京 · ${qhCrossBj.kwh}°`,
       color: '#B5821A',
-      labelDx: -6,
-      labelDy: 20,
+      labelDx: 24,
+      labelDy: 28,
     });
   }
 

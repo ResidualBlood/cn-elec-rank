@@ -1066,7 +1066,7 @@ export function StoryChapters({ provinces, data, returnOrigin, onViewBill, onSha
           <div className="story-text-col scroll-reveal-item">
             <p className="editorial-kicker">03 · 省内多价区 · 200 度月电费实算</p>
             <h2 className="story-serif-heading">
-              省内 9 价区：同在广东，潮汕比上海还贵
+              同用 200 度，广东潮汕比上海贵
             </h2>
             <div className="story-prose">
               <p>
