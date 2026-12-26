@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AmbientPaperBackdrop } from './components/AmbientPaperBackdrop';
 import { ChapterRuler } from './components/ChapterRuler';
 import { EditorialStatement } from './components/EditorialStatement';
@@ -59,8 +59,25 @@ interface StoryReturn {
 }
 
 interface StoryHistoryState {
+  billScope?: number;
+  chapterOffset?: number | null;
   storyReturn?: StoryReturn | null;
   storySelections?: StoryEntrySelections;
+}
+
+function restoreChapterPosition(hash: string, offset: number | null): void {
+  window.requestAnimationFrame(() => {
+    if (window.location.hash !== hash) {
+      return;
+    }
+    const anchor = document.getElementById(hash.slice(1));
+    if (anchor && offset === null) {
+      anchor.scrollIntoView({ behavior: 'instant', block: 'start' });
+    } else {
+      const anchorY = anchor ? window.scrollY + anchor.getBoundingClientRect().top : 0;
+      window.scrollTo({ top: anchorY + (offset ?? 0), behavior: 'instant' });
+    }
+  });
 }
 
 function easeOutCubic(progress: number): number {
@@ -159,10 +176,15 @@ export function App() {
   const urlSyncTimerRef = useRef<number | null>(null);
   const storyBillPendingRef = useRef(false);
   const previewAnchorRef = useRef<StoryOrigin['chapter'] | null>(null);
-  const skipNextUrlSyncRef = useRef<boolean>(false);
-  const lastSyncedSearchRef = useRef<string>(
-    typeof window !== 'undefined' ? window.location.search : '',
-  );
+  const currentSearchRef = useRef(window.location.search);
+  const billScopeRef = useRef((window.history.state as StoryHistoryState | null)?.billScope);
+
+  const cancelUrlSync = useCallback((): void => {
+    if (urlSyncTimerRef.current !== null) {
+      window.clearTimeout(urlSyncTimerRef.current);
+      urlSyncTimerRef.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     const id = window.location.hash.slice(1);
@@ -364,6 +386,11 @@ export function App() {
     [provinces, urlStatePayload],
   );
 
+  const committedSearch = useMemo(() => serializeUrlState(urlStatePayload, provinces), [urlStatePayload, provinces]);
+  useLayoutEffect(() => {
+    currentSearchRef.current = committedSearch;
+  }, [committedSearch]);
+
   useLayoutEffect(() => {
     if (storyBillPendingRef.current) {
       storyBillPendingRef.current = false;
@@ -399,6 +426,8 @@ export function App() {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
       const { storyReturn: restoredStory, ...entryState } = (event.state ?? {}) as StoryHistoryState;
+      const { pathname, search, hash } = window.location;
+      const isScenarioChange = entryState.billScope !== billScopeRef.current;
       const selections = restoredStory
         ? withStoryEntrySelection(entryState.storySelections, restoredStory.origin)
         : { ...entryState.storySelections };
@@ -408,19 +437,23 @@ export function App() {
       setStoryReader(null);
       setStoryReturn(restoredStory ?? null);
       setStorySelections(selections);
-      if (restoredStory || !entryState.storySelections) {
-        window.history.replaceState({ ...entryState, storySelections: selections }, '');
+      cancelUrlSync();
+      const nextSearch = isScenarioChange ? search : currentSearchRef.current;
+      if (restoredStory || !entryState.storySelections || search !== nextSearch) {
+        window.history.replaceState({ ...entryState, storySelections: selections }, '', `${pathname}${nextSearch}${hash}`);
       }
       if (restoredStory) {
         setHasDraggedCurve(restoredStory.explored);
+      } else if (entryState.chapterOffset !== undefined) {
+        restoreChapterPosition(hash, entryState.chapterOffset);
       }
-      if (!restoredStory && window.location.search === lastSyncedSearchRef.current) {
+      if (!isScenarioChange) {
         return;
       }
-      lastSyncedSearchRef.current = window.location.search;
+      billScopeRef.current = entryState.billScope;
       cancelKwhTween();
-      const restored = parseUrlState(window.location.search, provinces);
-      skipNextUrlSyncRef.current = true;
+      const restored = parseUrlState(search, provinces);
+      currentSearchRef.current = serializeUrlState(restored, provinces);
       currentKwhRef.current = restored.monthlyKwh;
       targetKwhRef.current = restored.monthlyKwh;
       setSelectedProvinceCode(restored.provinceCode);
@@ -432,24 +465,17 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [cancelKwhTween, provinces, recordReaderTrigger]);
+  }, [cancelKwhTween, cancelUrlSync, provinces, recordReaderTrigger]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) {
       return;
     }
-    if (urlSyncTimerRef.current !== null) {
-      window.clearTimeout(urlSyncTimerRef.current);
-      urlSyncTimerRef.current = null;
-    }
-    if (skipNextUrlSyncRef.current) {
-      skipNextUrlSyncRef.current = false;
-      return;
-    }
+    cancelUrlSync();
     if (isCurveDragging || isKwhTweening) {
       return;
     }
-    const query = serializeUrlState(urlStatePayload, provinces);
+    const query = committedSearch;
     const nextUrl = `${window.location.pathname}${query}${window.location.hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextUrl === currentUrl) {
@@ -463,18 +489,12 @@ export function App() {
           '',
           `${window.location.pathname}${query}${window.location.hash}`,
         );
-        lastSyncedSearchRef.current = window.location.search;
       } catch {
         return;
       }
     }, 250);
-    return () => {
-      if (urlSyncTimerRef.current !== null) {
-        window.clearTimeout(urlSyncTimerRef.current);
-        urlSyncTimerRef.current = null;
-      }
-    };
-  }, [isCurveDragging, isKwhTweening, provinces, urlStatePayload]);
+    return cancelUrlSync;
+  }, [cancelUrlSync, committedSearch, isCurveDragging, isKwhTweening]);
 
   const handleCopyShareLink = useCallback(async (): Promise<void> => {
     curveIntro.stop();
@@ -572,6 +592,43 @@ export function App() {
     }, 40);
   };
 
+  const handleChapterLink = (event: MouseEvent<HTMLElement>, retainSelections = false): void => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const link = (event.target as Element).closest('a[href^="#"]');
+    const targetHash = link?.getAttribute('href');
+    const anchor = targetHash && document.getElementById(targetHash.slice(1));
+    if (!targetHash || !anchor) {
+      return;
+    }
+    event.preventDefault();
+    curveIntro.stop();
+    const { pathname, hash } = window.location;
+    if (hash !== targetHash) {
+      const entryState = window.history.state as StoryHistoryState | null;
+      const selections = retainSelections ? { ...entryState?.storySelections } : {};
+      const previousAnchor = document.getElementById(hash.slice(1));
+      const chapterOffset = previousAnchor ? -previousAnchor.getBoundingClientRect().top : window.scrollY;
+      cancelUrlSync();
+      window.history.replaceState({ ...entryState, chapterOffset }, '', `${pathname}${committedSearch}${hash}`);
+      window.history.pushState({
+        billScope: billScopeRef.current, chapterOffset: null, storySelections: selections,
+      }, '', `${pathname}${committedSearch}${targetHash}`);
+      setStoryReturn(null);
+      if (!retainSelections) {
+        setStorySelections(selections);
+      }
+    }
+    window.requestAnimationFrame(() => {
+      if (window.location.hash === targetHash) {
+        anchor.tabIndex = -1;
+        anchor.focus({ preventScroll: true });
+        anchor.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
+      }
+    });
+  };
+
   const handleOpenStoryPreview = useCallback((origin: StoryOrigin): void => {
     curveIntro.stop();
     const { pathname, search, hash } = window.location;
@@ -579,10 +636,7 @@ export function App() {
     const chapterHash = `#${origin.chapter}`;
     const entryState = window.history.state as StoryHistoryState | null;
     const selections = withStoryEntrySelection(hash === chapterHash ? entryState?.storySelections : undefined, origin);
-    if (urlSyncTimerRef.current !== null) {
-      window.clearTimeout(urlSyncTimerRef.current);
-      urlSyncTimerRef.current = null;
-    }
+    cancelUrlSync();
     if (hash === chapterHash) {
       window.history.replaceState(
         { ...entryState, storyReturn: null, storySelections: selections },
@@ -592,13 +646,12 @@ export function App() {
       if (query !== search) {
         window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
       }
-      window.history.pushState({ storySelections: selections }, '', `${pathname}${query}${chapterHash}`);
+      window.history.pushState({ billScope: billScopeRef.current, storySelections: selections }, '', `${pathname}${query}${chapterHash}`);
     }
-    lastSyncedSearchRef.current = query;
     previewAnchorRef.current = origin.chapter;
     setStoryReturn(null);
     setStorySelections(selections);
-  }, [curveIntro, provinces, urlStatePayload]);
+  }, [cancelUrlSync, curveIntro, provinces, urlStatePayload]);
 
   const handleStorySelectionChange = useCallback((selection: StoryEntrySelection): void => {
     const entryState = window.history.state as StoryHistoryState | null;
@@ -615,10 +668,7 @@ export function App() {
   const handleStoryViewBill = (target: StoryJumpTarget, trigger: HTMLButtonElement, origin: StoryOrigin): void => {
     const scenario = storyScenarioState(target);
     const query = serializeUrlState(scenario, provinces);
-    if (urlSyncTimerRef.current !== null) {
-      window.clearTimeout(urlSyncTimerRef.current);
-      urlSyncTimerRef.current = null;
-    }
+    cancelUrlSync();
     const { pathname, hash } = window.location;
     const previousQuery = serializeUrlState(urlStatePayload, provinces);
     const previousStory: StoryReturn = {
@@ -627,16 +677,17 @@ export function App() {
       viewportTop: trigger.getBoundingClientRect().top,
       explored: hasDraggedCurve,
     };
+    const billScope = performance.timeOrigin + performance.now();
     try {
       window.history.replaceState(
         { ...window.history.state, storyReturn: previousStory },
         '',
         `${pathname}${previousQuery}${hash}`,
       );
-      window.history.pushState({ storySelections: {} }, '', `${pathname}${query}#statement`);
-      lastSyncedSearchRef.current = query;
+      window.history.pushState({ billScope, storySelections: {} }, '', `${pathname}${query}#statement`);
+      billScopeRef.current = billScope;
     } catch {
-      lastSyncedSearchRef.current = window.location.search;
+      billScopeRef.current = (window.history.state as StoryHistoryState | null)?.billScope;
     }
     setStoryReturn(null);
     setStorySelections({});
@@ -663,8 +714,8 @@ export function App() {
   return (
     <>
       <AmbientPaperBackdrop />
-      <ChapterRuler />
-      <div className="editorial-page">
+      <ChapterRuler onClick={(event) => handleChapterLink(event, true)} />
+      <div className="editorial-page" onClick={handleChapterLink}>
       <header className="editorial-nav-bar">
         <div
           className="scroll-progress-track"

@@ -194,6 +194,7 @@ body {
   border: none;
   background: transparent;
   cursor: pointer;
+  text-decoration: none;
   color: var(--ink-muted);
   transition: color 0.18s ease;
 }

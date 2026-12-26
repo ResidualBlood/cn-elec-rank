@@ -10,6 +10,7 @@ const reader = require('./reader.cjs');
 const paper = require('./paper.cjs');
 const picker = require('./picker.cjs');
 const drawer = require('./drawer.cjs');
+const { verifyRuler, verifyRulerHistory } = require('./chapter-navigation.cjs');
 const { checkNativeVisibility } = require('./visibility.cjs');
 
 const { values: options } = parseArgs({ options: {
@@ -36,6 +37,9 @@ async function checkAssets({ base }) {
   }
 }
 const storyTests = {
+  'chapter ruler pointer': check(verifyRuler, desktop, 'no-preference'),
+  'chapter ruler keyboard': check(verifyRuler, { width: 1920, height: 955 }, 'reduce'),
+  'chapter ruler history': check(verifyRulerHistory),
   layouts: check(stories.checkLayouts),
   chapters: check(stories.checkChapters),
   'chapter readability': check(stories.checkStoryReadability),

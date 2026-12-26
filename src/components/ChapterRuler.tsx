@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { prefersReducedMotion } from '../lib/useScrollReveal';
+import { useEffect, useState, type MouseEventHandler } from 'react';
 
 interface ChapterItem {
   id: string;
@@ -16,7 +15,7 @@ const CHAPTERS: readonly ChapterItem[] = [
   { id: 'methodology', label: '口径' },
 ];
 
-export function ChapterRuler() {
+export function ChapterRuler({ onClick }: { onClick: MouseEventHandler<HTMLElement> }) {
   const [activeId, setActiveId] = useState<string>('curve');
 
   useEffect(() => {
@@ -65,23 +64,12 @@ export function ChapterRuler() {
     };
   }, []);
 
-  const handleJump = (id: string): void => {
-    const el = document.getElementById(id);
-    if (!el) {
-      return;
-    }
-    setActiveId(id);
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  };
-
   return (
     <aside
       className="chapter-ruler"
       aria-label="页面章节刻度尺"
       data-testid="chapter-ruler"
+      onClick={onClick}
     >
       <div className="chapter-ruler-rail" aria-hidden="true" />
       <ul className="chapter-ruler-list">
@@ -89,16 +77,15 @@ export function ChapterRuler() {
           const active = item.id === activeId;
           return (
             <li key={item.id} className="chapter-ruler-item">
-              <button
-                type="button"
+              <a
+                href={`#${item.id}`}
                 className={`chapter-ruler-btn${active ? ' chapter-ruler-btn-active' : ''}`}
                 aria-current={active ? 'location' : undefined}
                 data-chapter-target={item.id}
-                onClick={() => handleJump(item.id)}
               >
                 <span className="chapter-ruler-label">{item.label}</span>
                 <span className="chapter-ruler-tick" aria-hidden="true" />
-              </button>
+              </a>
             </li>
           );
         })}
